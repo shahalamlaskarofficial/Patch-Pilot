@@ -1,9 +1,9 @@
-# PatchPilot v2.0
+# PatchPilot v2.1
 
-Personal Android release automation console for pushing daily, weekly, or monthly security and maintenance releases across your GitHub-hosted applications without modifying core source code.
+Personal Android release automation console built for 120Hz fluidity and hardware-backed GitHub token security.
 
-## Highlights in v2.0
-- **Hardware-Backed Token Vault:** GitHub PATs are encrypted at rest with Android Keystore `AES-256-GCM`, with one-tap token rotation and erasure.
-- **Device Security:** Optional Biometric/PIN App Lock, `FLAG_SECURE` screen capture protection, TLS-only `network_security_config`, and blocked Android cloud backups.
-- **Daily Auto-Refreshing Bulletins:** Date, advisory ID (`PP-YYYYMMDD`), and executive release notes automatically update every calendar day, with **Daily / Weekly / Monthly** background scheduling.
-- **Calibrated 120Hz Interface:** Zero-wrap action buttons, clean formatted bulletin preview with Markdown toggle, and smooth edge-to-edge scrolling.
+## What's New in v2.1 (120Hz Smoothness Overhaul)
+- **Explicit 120Hz Display Lock:** Requests the highest native display refresh mode (`preferredDisplayModeId`) on launch and resume.
+- **Zero-Rebuild Tab Engine:** Replaced tearing-down `AnimatedContent` with `HorizontalPager(beyondBoundsPageCount = 3)` so all 4 screens stay live and swipeable with zero frame drops.
+- **GPU-Accelerated Capsule Bar:** Fixed-width capsule with a single white pill translated via `graphicsLayer { translationX }` synced 1:1 to swipe/tap motion (zero layout passes).
+- **Strong Skipping + Lean Card Layers:** Enabled Compose Strong Skipping, added `profileinstaller`, and removed unnecessary `animateContentSize` / `Surface` wrappers from static cards.

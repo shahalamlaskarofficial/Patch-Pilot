@@ -20,7 +20,6 @@ class StorageManager(context: Context) {
         val frequency = runCatching { ScheduleFrequency.valueOf(freqName) }
             .getOrDefault(ScheduleFrequency.DAILY)
 
-        // Read encrypted token; auto-migrate legacy plaintext token if present
         val encryptedStored = prefs.getString("github_token_enc", null)
         val token = if (!encryptedStored.isNullOrBlank()) {
             TokenVault.decrypt(encryptedStored)

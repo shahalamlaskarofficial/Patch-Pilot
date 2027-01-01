@@ -35,6 +35,7 @@ class MainActivity : FragmentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
+        requestHighestRefreshRate()
 
         val settings = StorageManager(this).loadSettings()
         applyScreenPrivacy(settings.screenPrivacyEnabled)
@@ -60,10 +61,41 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        requestHighestRefreshRate()
+    }
+
     override fun onStop() {
         super.onStop()
         if (lockEnabledInPrefs && canUseDeviceAuth()) {
             isAppLocked = true
+        }
+    }
+
+    private fun requestHighestRefreshRate() {
+        runCatching {
+            val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display
+            } else {
+                @Suppress("DEPRECATION")
+                windowManager.defaultDisplay
+            } ?: return
+
+            val currentMode = activeDisplay.mode
+            val highestMode = activeDisplay.supportedModes
+                .filter {
+                    it.physicalWidth == currentMode.physicalWidth &&
+                        it.physicalHeight == currentMode.physicalHeight
+                }
+                .maxByOrNull { it.refreshRate }
+                ?: activeDisplay.supportedModes.maxByOrNull { it.refreshRate }
+                ?: return
+
+            val params = window.attributes
+            params.preferredDisplayModeId = highestMode.modeId
+            params.preferredRefreshRate = highestMode.refreshRate
+            window.attributes = params
         }
     }
 

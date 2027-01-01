@@ -38,7 +38,7 @@ class GitHubApiClient {
             .header("Accept", "application/vnd.github+json")
             .header("Authorization", "Bearer $token")
             .header("X-GitHub-Api-Version", "2022-11-28")
-            .header("User-Agent", "PatchPilot-Android/2.0")
+            .header("User-Agent", "PatchPilot-Android/2.1")
     }
 
     suspend fun verifyToken(token: String): Result<String> = withContext(Dispatchers.IO) {
