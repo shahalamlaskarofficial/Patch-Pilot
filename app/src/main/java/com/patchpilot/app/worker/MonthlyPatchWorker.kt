@@ -14,6 +14,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.patchpilot.app.data.PatchLogEntry
 import com.patchpilot.app.data.PatchNoteGenerator
+import com.patchpilot.app.data.ScheduleFrequency
 import com.patchpilot.app.data.StorageManager
 import com.patchpilot.app.network.GitHubApiClient
 import java.util.Calendar
@@ -32,14 +33,16 @@ class MonthlyPatchWorker(
             return Result.success()
         }
 
-        val currentMonthKey = PatchNoteGenerator.currentYearMonthKey()
-        if (settings.lastAutoRunMonth == currentMonthKey) {
+        val currentPeriod = PatchNoteGenerator.currentPeriodKey(settings.scheduleFrequency)
+        if (settings.lastAutoRunPeriod == currentPeriod) {
             return Result.success()
         }
 
-        val todayDay = Calendar.getInstance().get(Calendar.DAY_OF_MONTH)
-        if (todayDay < settings.scheduleDayOfMonth) {
-            return Result.success()
+        if (settings.scheduleFrequency == ScheduleFrequency.MONTHLY) {
+            val todayDay = Calendar.getInstance().get(Calendar.DAY_OF_MONTH)
+            if (todayDay < settings.scheduleDayOfMonth) {
+                return Result.success()
+            }
         }
 
         val repos = storage.loadRepos()
@@ -70,24 +73,25 @@ class MonthlyPatchWorker(
 
         storage.saveRepos(updatedRepos)
         storage.appendLogs(logs)
-        storage.saveSettings(settings.copy(lastAutoRunMonth = currentMonthKey))
+        storage.saveSettings(settings.copy(lastAutoRunPeriod = currentPeriod))
 
+        val appWord = if (enabledRepos.size == 1) "repository" else "repositories"
         sendSummaryNotification(
-            title = "PatchPilot Monthly Cycle Complete",
-            body = "$successCount of ${enabledRepos.size} apps patched for ${PatchNoteGenerator.currentMonthYear()}."
+            title = "PatchPilot ${settings.scheduleFrequency.label} Cycle Complete",
+            body = "$successCount of ${enabledRepos.size} $appWord published (${PatchNoteGenerator.currentIsoDate()})."
         )
 
         return Result.success()
     }
 
     private fun sendSummaryNotification(title: String, body: String) {
-        val channelId = "patchpilot_monthly_channel"
+        val channelId = "patchpilot_schedule_channel"
         val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 channelId,
-                "Monthly Patch Updates",
+                "Scheduled Release Updates",
                 NotificationManager.IMPORTANCE_DEFAULT
             )
             manager.createNotificationChannel(channel)
@@ -106,7 +110,7 @@ class MonthlyPatchWorker(
     }
 
     companion object {
-        private const val WORK_NAME = "patchpilot_monthly_auto_patch"
+        private const val WORK_NAME = "patchpilot_auto_patch_schedule"
 
         fun syncSchedule(context: Context, enabled: Boolean) {
             val wm = WorkManager.getInstance(context)
@@ -118,7 +122,7 @@ class MonthlyPatchWorker(
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build()
 
-            val request = PeriodicWorkRequestBuilder<MonthlyPatchWorker>(12, TimeUnit.HOURS)
+            val request = PeriodicWorkRequestBuilder<MonthlyPatchWorker>(6, TimeUnit.HOURS)
                 .setConstraints(constraints)
                 .build()
 

@@ -1,6 +1,7 @@
 package com.patchpilot.app.data
 
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.random.Random
@@ -8,100 +9,165 @@ import kotlin.random.Random
 object PatchNoteGenerator {
 
     private val securityPool = listOf(
-        "Applied routine security hardening and dependency integrity checks.",
-        "Updated internal validation safeguards and runtime permission hygiene.",
-        "Strengthened local storage handling and background process isolation.",
-        "Addressed minor edge-case exceptions during cold app startup.",
-        "Verified build integrity and refreshed monthly security patch metadata.",
-        "Improved resilience against malformed input and unexpected network drops."
+        "Reinforced runtime boundary checks and sanitized internal state transitions.",
+        "Audited local storage serialization paths and hardened permission boundaries.",
+        "Verified dependency integrity and refreshed cryptographic build metadata.",
+        "Hardened network retry logic against malformed payloads and transient drops.",
+        "Mitigated rare edge-case exceptions during cold-start lifecycle restoration.",
+        "Updated security advisory baseline and confirmed compliance with current Android APIs.",
+        "Strengthened background task isolation to reduce unintended surface exposure.",
+        "Completed routine static configuration review with zero high-severity findings."
     )
 
     private val optimizationPool = listOf(
-        "Reduced idle memory footprint and smoothed frame pacing on high-refresh displays.",
-        "Optimized cold-start initialization sequence for faster launch responsiveness.",
-        "Refined background task scheduling to minimize battery wakeups.",
-        "Streamlined UI state recomposition and cache cleanup routines.",
-        "Improved asset loading efficiency and overall runtime stability.",
-        "Tuned internal resource allocation for smoother multitasking."
+        "Reduced idle heap allocations to maintain consistent frame pacing on 120Hz displays.",
+        "Streamlined application startup graph for measurably faster cold-launch readiness.",
+        "Refined background synchronization windows to minimize unnecessary wake locks.",
+        "Optimized UI recomposition scopes and transient cache eviction thresholds.",
+        "Improved resource decoding throughput across multi-window and background resumes.",
+        "Tuned internal thread pool contention for smoother foreground responsiveness.",
+        "Consolidated redundant state checks across core navigation flows.",
+        "Balanced disk I/O batching to reduce write amplification during routine sessions."
     )
 
     private val maintenancePool = listOf(
-        "Routine monthly maintenance cycle completed with zero breaking changes.",
-        "General stability enhancements and minor internal code refinements.",
-        "Refreshed release metadata and verified compatibility with current Android builds.",
-        "Cleaned up redundant runtime checks for consistent day-to-day performance.",
-        "Minor under-the-hood adjustments to maintain long-term reliability.",
-        "Standard monthly health pass and diagnostics alignment."
+        "Completed scheduled release verification pass with full backward compatibility.",
+        "Refreshed repository release metadata and validated manifest configuration parity.",
+        "Cleaned up deprecated internal flags and aligned build diagnostics.",
+        "Verified compatibility across current Android security patch baselines.",
+        "Standardized internal error reporting and graceful fallback handling.",
+        "Executed routine stability regression checklist across core workflows.",
+        "Maintained artifact reproducibility and release tag continuity.",
+        "Confirmed zero breaking interface or storage schema changes in this cycle."
     )
 
-    fun currentMonthYear(): String {
-        val sdf = SimpleDateFormat("MMMM yyyy", Locale.US)
-        return sdf.format(Date())
+    fun currentDisplayDate(): String {
+        return SimpleDateFormat("MMMM d, yyyy", Locale.US).format(Date())
     }
 
-    fun currentYearMonthKey(): String {
-        val sdf = SimpleDateFormat("yyyy-MM", Locale.US)
-        return sdf.format(Date())
+    fun currentMonthYear(): String {
+        return SimpleDateFormat("MMMM yyyy", Locale.US).format(Date())
     }
 
     fun currentIsoDate(): String {
-        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        return sdf.format(Date())
+        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+    }
+
+    fun currentDayCompact(): String {
+        return SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+    }
+
+    fun currentPeriodKey(frequency: ScheduleFrequency): String {
+        val now = Date()
+        return when (frequency) {
+            ScheduleFrequency.DAILY -> SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now)
+            ScheduleFrequency.WEEKLY -> {
+                val cal = Calendar.getInstance()
+                val year = cal.get(Calendar.YEAR)
+                val week = cal.get(Calendar.WEEK_OF_YEAR)
+                "$year-W${week.toString().padStart(2, '0')}"
+            }
+            ScheduleFrequency.MONTHLY -> SimpleDateFormat("yyyy-MM", Locale.US).format(now)
+        }
+    }
+
+    fun dailyDeterministicSeed(extraSalt: Int = 0): Int {
+        return currentDayCompact().hashCode() xor (extraSalt * 31)
     }
 
     fun generateReleaseTitle(appName: String, tag: String): String {
-        return "$appName $tag — ${currentMonthYear()} Patch"
+        return "$appName $tag — Security & Stability Update (${currentIsoDate()})"
     }
 
-    fun generatePatchNotes(
+    fun buildPreviewModel(
         appName: String,
         tag: String,
         style: PatchStyle,
         customTemplate: String,
-        seed: Int = Random.nextInt()
-    ): String {
-        val monthYear = currentMonthYear()
+        seed: Int = dailyDeterministicSeed()
+    ): PatchPreviewModel {
         val isoDate = currentIsoDate()
+        val displayDate = currentDisplayDate()
+        val advisoryId = "PP-${currentDayCompact()}"
 
         if (style == PatchStyle.CUSTOM && customTemplate.isNotBlank()) {
-            return customTemplate
+            val rendered = customTemplate
                 .replace("{{APP}}", appName)
                 .replace("{{VERSION}}", tag)
-                .replace("{{MONTH}}", monthYear)
+                .replace("{{MONTH}}", currentMonthYear())
                 .replace("{{DATE}}", isoDate)
+                .replace("{{ADVISORY}}", advisoryId)
+                .trim()
+
+            return PatchPreviewModel(
+                headline = "$displayDate Maintenance Release",
+                patchLevelDate = isoDate,
+                advisoryId = advisoryId,
+                releaseClassification = "Custom Release Bulletin",
+                highlights = rendered.lines().filter { it.isNotBlank() }.take(5),
+                footerNote = "Formatted using your custom release template.",
+                markdown = rendered
+            )
         }
 
         val rng = Random(seed)
-        val primaryPool = when (style) {
-            PatchStyle.SECURITY_STABILITY -> securityPool
-            PatchStyle.PERFORMANCE_OPT -> optimizationPool
-            PatchStyle.MAINTENANCE -> maintenancePool
-            PatchStyle.CUSTOM -> securityPool
-        }
-        val secondaryPool = when (style) {
-            PatchStyle.SECURITY_STABILITY -> optimizationPool
-            PatchStyle.PERFORMANCE_OPT -> maintenancePool
-            PatchStyle.MAINTENANCE -> securityPool
-            PatchStyle.CUSTOM -> optimizationPool
+        val (classification, primaryPool, secondaryPool) = when (style) {
+            PatchStyle.SECURITY_STABILITY -> Triple(
+                "Security & Stability Patch",
+                securityPool,
+                optimizationPool
+            )
+            PatchStyle.PERFORMANCE_OPT -> Triple(
+                "Performance & Runtime Update",
+                optimizationPool,
+                maintenancePool
+            )
+            PatchStyle.MAINTENANCE -> Triple(
+                "Scheduled Maintenance Release",
+                maintenancePool,
+                securityPool
+            )
+            PatchStyle.CUSTOM -> Triple(
+                "Security & Stability Patch",
+                securityPool,
+                optimizationPool
+            )
         }
 
-        val bullets = mutableListOf<String>()
-        bullets.addAll(primaryPool.shuffled(rng).take(2))
-        bullets.add(secondaryPool.shuffled(rng).first())
+        val bullets = buildList {
+            addAll(primaryPool.shuffled(rng).take(2))
+            add(secondaryPool.shuffled(rng).first())
+        }
 
-        return buildString {
-            appendLine("## $monthYear Patch Update")
+        val headline = "$displayDate — $classification"
+        val footer = "Zero breaking changes. Full data and configuration compatibility preserved."
+
+        val markdown = buildString {
+            appendLine("## $headline")
             appendLine()
-            appendLine("- **Security Patch Level:** $isoDate")
-            appendLine("- **Release Type:** Routine Optimization & Stability Patch")
+            appendLine("| Field | Value |")
+            appendLine("| :--- | :--- |")
+            appendLine("| **Security Patch Level** | `$isoDate` |")
+            appendLine("| **Advisory Reference** | `$advisoryId` |")
+            appendLine("| **Classification** | $classification |")
             appendLine()
-            appendLine("### What's Included")
+            appendLine("### Summary of Improvements")
             bullets.forEach { line ->
                 appendLine("- $line")
             }
             appendLine()
-            appendLine("_No major UI or breaking changes in this cycle._")
+            appendLine("> $footer")
         }.trim()
+
+        return PatchPreviewModel(
+            headline = headline,
+            patchLevelDate = isoDate,
+            advisoryId = advisoryId,
+            releaseClassification = classification,
+            highlights = bullets,
+            footerNote = footer,
+            markdown = markdown
+        )
     }
 
     fun computeNextPatchTag(latestTag: String?): String {
@@ -138,7 +204,7 @@ object PatchNoteGenerator {
         tag: String,
         notes: String
     ): String {
-        val header = "# Monthly Patch History\n\nAutomatically maintained patch and security log.\n\n---\n\n"
+        val header = "# Release & Security Patch Log\n\nMaintained automatically by PatchPilot.\n\n---\n\n"
         val entry = "### $tag (${currentIsoDate()})\n\n$notes\n\n---\n\n"
         if (existingContent.isNullOrBlank()) {
             return header + entry

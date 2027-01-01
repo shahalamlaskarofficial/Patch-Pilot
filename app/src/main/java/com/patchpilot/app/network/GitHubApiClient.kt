@@ -9,6 +9,7 @@ import com.patchpilot.app.data.PatchNoteGenerator
 import com.patchpilot.app.data.RemoteRepoItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionSpec
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -21,6 +22,9 @@ import java.util.concurrent.TimeUnit
 class GitHubApiClient {
 
     private val client = OkHttpClient.Builder()
+        .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS))
+        .followRedirects(false)
+        .followSslRedirects(false)
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
@@ -34,11 +38,11 @@ class GitHubApiClient {
             .header("Accept", "application/vnd.github+json")
             .header("Authorization", "Bearer $token")
             .header("X-GitHub-Api-Version", "2022-11-28")
-            .header("User-Agent", "PatchPilot-Android/1.1")
+            .header("User-Agent", "PatchPilot-Android/2.0")
     }
 
     suspend fun verifyToken(token: String): Result<String> = withContext(Dispatchers.IO) {
-        if (token.isBlank()) return@withContext Result.failure(Exception("Token is empty"))
+        if (token.isBlank()) return@withContext Result.failure(Exception("Personal Access Token is required"))
         runCatching {
             val req = Request.Builder()
                 .url("$baseUrl/user")
@@ -49,7 +53,7 @@ class GitHubApiClient {
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
                     val msg = runCatching { JSONObject(body).optString("message") }.getOrDefault("HTTP ${resp.code}")
-                    throw Exception("Auth failed (${resp.code}): $msg")
+                    throw Exception("Authentication failed (${resp.code}): $msg")
                 }
                 JSONObject(body).getString("login")
             }
@@ -57,7 +61,7 @@ class GitHubApiClient {
     }
 
     suspend fun fetchUserRepos(token: String): Result<List<RemoteRepoItem>> = withContext(Dispatchers.IO) {
-        if (token.isBlank()) return@withContext Result.failure(Exception("Connect your GitHub token first"))
+        if (token.isBlank()) return@withContext Result.failure(Exception("Link your GitHub token in Security & Config first"))
         runCatching {
             val req = Request.Builder()
                 .url("$baseUrl/user/repos?per_page=100&sort=updated&affiliation=owner")
@@ -67,7 +71,7 @@ class GitHubApiClient {
             client.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    throw Exception("Could not load repositories (HTTP ${resp.code})")
+                    throw Exception("Unable to retrieve repositories (HTTP ${resp.code})")
                 }
                 val arr = JSONArray(body)
                 val out = mutableListOf<RemoteRepoItem>()
@@ -207,7 +211,7 @@ class GitHubApiClient {
             if (!resp.isSuccessful) {
                 val errBody = resp.body?.string().orEmpty()
                 val msg = runCatching { JSONObject(errBody).optString("message") }.getOrDefault("HTTP ${resp.code}")
-                throw Exception("Release creation failed: $msg")
+                throw Exception("Release publish failed: $msg")
             }
         }
     }
@@ -246,7 +250,7 @@ class GitHubApiClient {
                 displayName = repo.displayName,
                 tagCreated = "-",
                 success = false,
-                summary = "Missing GitHub Personal Access Token",
+                summary = "GitHub Personal Access Token not configured",
                 notes = "",
                 timestamp = System.currentTimeMillis()
             )
@@ -254,16 +258,18 @@ class GitHubApiClient {
         }
 
         try {
-            onStage("Checking latest release...")
+            onStage("Resolving latest release tag...")
             val latestTag = fetchLatestTag(token, repo.owner, repo.repoName)
                 ?: repo.lastKnownTag.ifBlank { null }
             val nextTag = PatchNoteGenerator.computeNextPatchTag(latestTag)
-            val notes = PatchNoteGenerator.generatePatchNotes(
+            val preview = PatchNoteGenerator.buildPreviewModel(
                 appName = repo.displayName,
                 tag = nextTag,
                 style = settings.patchStyle,
-                customTemplate = settings.customNotesTemplate
+                customTemplate = settings.customNotesTemplate,
+                seed = PatchNoteGenerator.dailyDeterministicSeed(repo.fullName.hashCode())
             )
+            val notes = preview.markdown
             val releaseTitle = PatchNoteGenerator.generateReleaseTitle(repo.displayName, nextTag)
 
             val actionsDone = mutableListOf<String>()
@@ -285,14 +291,14 @@ class GitHubApiClient {
                     path = "PATCH_LOG.md",
                     branch = repo.defaultBranch,
                     content = updatedLog,
-                    message = "chore: ${PatchNoteGenerator.currentMonthYear()} security & optimization patch ($nextTag)",
+                    message = "chore(release): security & maintenance patch $nextTag (${PatchNoteGenerator.currentIsoDate()})",
                     existingSha = existingLog?.sha
                 )
                 actionsDone.add("PATCH_LOG.md updated")
             }
 
             if (repo.patchMode == PatchMode.BUMP_GRADLE_AND_RELEASE) {
-                onStage("Bumping Gradle version...")
+                onStage("Incrementing Gradle version...")
                 val ktsFile = getFileContent(
                     token, repo.owner, repo.repoName, "app/build.gradle.kts", repo.defaultBranch
                 )
@@ -313,10 +319,10 @@ class GitHubApiClient {
                             path = targetPath,
                             branch = repo.defaultBranch,
                             content = newGradle,
-                            message = "chore: bump app version for $nextTag patch",
+                            message = "chore(version): bump build metadata for $nextTag",
                             existingSha = targetFile.sha
                         )
-                        actionsDone.add("Gradle bumped")
+                        actionsDone.add("Gradle incremented")
                     }
                 }
             }
@@ -331,10 +337,10 @@ class GitHubApiClient {
                 body = notes,
                 branch = repo.defaultBranch
             )
-            actionsDone.add("Release $nextTag live")
+            actionsDone.add("Release $nextTag published")
 
             if (repo.workflowFile.isNotBlank()) {
-                onStage("Triggering ${repo.workflowFile}...")
+                onStage("Dispatching ${repo.workflowFile}...")
                 val triggered = triggerWorkflowDispatch(
                     token, repo.owner, repo.repoName, repo.workflowFile.trim(), repo.defaultBranch
                 )
@@ -359,7 +365,7 @@ class GitHubApiClient {
                 displayName = repo.displayName,
                 tagCreated = "-",
                 success = false,
-                summary = e.message ?: "Unknown GitHub API error",
+                summary = e.message ?: "Unexpected GitHub API error",
                 notes = "",
                 timestamp = System.currentTimeMillis()
             )

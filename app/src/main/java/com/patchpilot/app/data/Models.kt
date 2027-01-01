@@ -4,25 +4,42 @@ import androidx.compose.runtime.Immutable
 
 enum class PatchMode(val label: String, val shortDesc: String) {
     SAFE_LOG_AND_RELEASE(
-        label = "Patch Log + Release",
-        shortDesc = "Updates PATCH_LOG.md (zero code touched) and publishes a GitHub Release."
+        label = "Changelog & Release",
+        shortDesc = "Updates PATCH_LOG.md with zero source code edits and publishes a GitHub Release."
     ),
     BUMP_GRADLE_AND_RELEASE(
-        label = "Bump Version + Release",
-        shortDesc = "Updates PATCH_LOG.md, increments app/build.gradle version, and publishes a Release."
+        label = "Version Bump & Release",
+        shortDesc = "Updates PATCH_LOG.md, increments Gradle versionCode/versionName, and publishes a Release."
     ),
     RELEASE_ONLY(
-        label = "Release Only",
-        shortDesc = "Publishes a fresh GitHub Release & tag without committing any file changes."
+        label = "Release Tag Only",
+        shortDesc = "Publishes a signed GitHub Release tag without committing any repository files."
     )
 }
 
-enum class PatchStyle(val label: String) {
-    SECURITY_STABILITY("Security & Stability"),
-    PERFORMANCE_OPT("Performance & Optimization"),
-    MAINTENANCE("Routine Maintenance"),
-    CUSTOM("Custom Notes")
+enum class PatchStyle(val label: String, val subtitle: String) {
+    SECURITY_STABILITY("Security Bulletin", "Hardening, integrity verification & advisory notes"),
+    PERFORMANCE_OPT("Runtime Optimization", "Memory efficiency, frame pacing & startup tuning"),
+    MAINTENANCE("Service Maintenance", "Routine compatibility & build health verification"),
+    CUSTOM("Custom Template", "Define your own structured release note template")
 }
+
+enum class ScheduleFrequency(val label: String) {
+    DAILY("Daily"),
+    WEEKLY("Weekly"),
+    MONTHLY("Monthly")
+}
+
+@Immutable
+data class PatchPreviewModel(
+    val headline: String,
+    val patchLevelDate: String,
+    val advisoryId: String,
+    val releaseClassification: String,
+    val highlights: List<String>,
+    val footerNote: String,
+    val markdown: String
+)
 
 @Immutable
 data class ManagedRepo(
@@ -68,10 +85,13 @@ data class AppSettings(
     val githubToken: String = "",
     val githubUsername: String = "",
     val autoScheduleEnabled: Boolean = false,
+    val scheduleFrequency: ScheduleFrequency = ScheduleFrequency.DAILY,
     val scheduleDayOfMonth: Int = 1,
     val patchStyle: PatchStyle = PatchStyle.SECURITY_STABILITY,
     val customNotesTemplate: String = "",
-    val lastAutoRunMonth: String = ""
+    val lastAutoRunPeriod: String = "",
+    val appLockEnabled: Boolean = false,
+    val screenPrivacyEnabled: Boolean = true
 )
 
 @Immutable

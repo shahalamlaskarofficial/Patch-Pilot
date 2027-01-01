@@ -10,8 +10,10 @@ import com.patchpilot.app.data.ManagedRepo
 import com.patchpilot.app.data.PatchLogEntry
 import com.patchpilot.app.data.PatchMode
 import com.patchpilot.app.data.PatchNoteGenerator
+import com.patchpilot.app.data.PatchPreviewModel
 import com.patchpilot.app.data.PatchStyle
 import com.patchpilot.app.data.RemoteRepoItem
+import com.patchpilot.app.data.ScheduleFrequency
 import com.patchpilot.app.data.StorageManager
 import com.patchpilot.app.network.GitHubApiClient
 import com.patchpilot.app.worker.MonthlyPatchWorker
@@ -27,12 +29,19 @@ data class MainUiState(
     val settings: AppSettings = AppSettings(),
     val repos: List<ManagedRepo> = emptyList(),
     val logs: List<PatchLogEntry> = emptyList(),
+    val activeDateIso: String = PatchNoteGenerator.currentIsoDate(),
+    val activeDisplayDate: String = PatchNoteGenerator.currentDisplayDate(),
     val isVerifyingToken: Boolean = false,
     val isFetchingRemoteRepos: Boolean = false,
     val remoteRepos: List<RemoteRepoItem> = emptyList(),
     val isPatchingBatch: Boolean = false,
     val liveProgress: List<LiveRepoProgress> = emptyList(),
-    val previewNotes: String = "",
+    val preview: PatchPreviewModel = PatchNoteGenerator.buildPreviewModel(
+        appName = "Managed App",
+        tag = "v1.0.1",
+        style = PatchStyle.SECURITY_STABILITY,
+        customTemplate = ""
+    ),
     val snackbarMessage: String? = null
 )
 
@@ -48,19 +57,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val settings = storage.loadSettings()
         val repos = storage.loadRepos()
         val logs = storage.loadLogs()
-        val preview = PatchNoteGenerator.generatePatchNotes(
-            appName = "Sample App",
+        val preview = PatchNoteGenerator.buildPreviewModel(
+            appName = repos.firstOrNull()?.displayName ?: "Managed App",
             tag = "v1.0.1",
             style = settings.patchStyle,
-            customTemplate = settings.customNotesTemplate
+            customTemplate = settings.customNotesTemplate,
+            seed = PatchNoteGenerator.dailyDeterministicSeed()
         )
         _uiState.value = MainUiState(
             settings = settings,
             repos = repos,
             logs = logs,
-            previewNotes = preview
+            activeDateIso = PatchNoteGenerator.currentIsoDate(),
+            activeDisplayDate = PatchNoteGenerator.currentDisplayDate(),
+            preview = preview
         )
         MonthlyPatchWorker.syncSchedule(application, settings.autoScheduleEnabled)
+    }
+
+    fun refreshDailyStateIfNeeded() {
+        val todayIso = PatchNoteGenerator.currentIsoDate()
+        if (_uiState.value.activeDateIso != todayIso) {
+            val s = _uiState.value.settings
+            val freshPreview = PatchNoteGenerator.buildPreviewModel(
+                appName = _uiState.value.repos.firstOrNull()?.displayName ?: "Managed App",
+                tag = "v1.0.1",
+                style = s.patchStyle,
+                customTemplate = s.customNotesTemplate,
+                seed = PatchNoteGenerator.dailyDeterministicSeed()
+            )
+            _uiState.update {
+                it.copy(
+                    activeDateIso = todayIso,
+                    activeDisplayDate = PatchNoteGenerator.currentDisplayDate(),
+                    preview = freshPreview
+                )
+            }
+        }
     }
 
     fun clearSnackbar() {
@@ -69,14 +102,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun shufflePreviewNotes() {
         val s = _uiState.value.settings
-        val notes = PatchNoteGenerator.generatePatchNotes(
-            appName = "Sample App",
+        val fresh = PatchNoteGenerator.buildPreviewModel(
+            appName = _uiState.value.repos.firstOrNull()?.displayName ?: "Managed App",
             tag = "v1.0.1",
             style = s.patchStyle,
             customTemplate = s.customNotesTemplate,
             seed = Random.nextInt()
         )
-        _uiState.update { it.copy(previewNotes = notes) }
+        _uiState.update {
+            it.copy(
+                activeDateIso = PatchNoteGenerator.currentIsoDate(),
+                activeDisplayDate = PatchNoteGenerator.currentDisplayDate(),
+                preview = fresh
+            )
+        }
     }
 
     fun saveTokenAndVerify(token: String) {
@@ -94,7 +133,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         settings = verified,
                         isVerifyingToken = false,
-                        snackbarMessage = "Connected as @$username"
+                        snackbarMessage = "Encrypted & verified for @$username"
                     )
                 }
             }.onFailure { err ->
@@ -108,18 +147,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun revokeLocalToken() {
+        storage.wipeTokenOnly()
+        val cleared = _uiState.value.settings.copy(githubToken = "", githubUsername = "")
+        _uiState.update {
+            it.copy(
+                settings = cleared,
+                remoteRepos = emptyList(),
+                snackbarMessage = "Local GitHub token securely erased"
+            )
+        }
+    }
+
+    fun toggleAppLock(enabled: Boolean) {
+        val updated = _uiState.value.settings.copy(appLockEnabled = enabled)
+        storage.saveSettings(updated)
+        _uiState.update {
+            it.copy(
+                settings = updated,
+                snackbarMessage = if (enabled) "Biometric / PIN App Lock enabled" else "App Lock disabled"
+            )
+        }
+    }
+
+    fun toggleScreenPrivacy(enabled: Boolean) {
+        val updated = _uiState.value.settings.copy(screenPrivacyEnabled = enabled)
+        storage.saveSettings(updated)
+        _uiState.update {
+            it.copy(
+                settings = updated,
+                snackbarMessage = if (enabled) "Screenshot & preview protection active" else "Screenshot protection disabled"
+            )
+        }
+    }
+
     fun updatePatchStyle(style: PatchStyle) {
         val updated = _uiState.value.settings.copy(patchStyle = style)
         storage.saveSettings(updated)
-        _uiState.update { it.copy(settings = updated) }
-        shufflePreviewNotes()
+        val preview = PatchNoteGenerator.buildPreviewModel(
+            appName = _uiState.value.repos.firstOrNull()?.displayName ?: "Managed App",
+            tag = "v1.0.1",
+            style = style,
+            customTemplate = updated.customNotesTemplate,
+            seed = PatchNoteGenerator.dailyDeterministicSeed()
+        )
+        _uiState.update { it.copy(settings = updated, preview = preview) }
     }
 
     fun updateCustomNotesTemplate(template: String) {
         val updated = _uiState.value.settings.copy(customNotesTemplate = template)
         storage.saveSettings(updated)
-        _uiState.update { it.copy(settings = updated) }
-        shufflePreviewNotes()
+        val preview = PatchNoteGenerator.buildPreviewModel(
+            appName = _uiState.value.repos.firstOrNull()?.displayName ?: "Managed App",
+            tag = "v1.0.1",
+            style = updated.patchStyle,
+            customTemplate = template,
+            seed = PatchNoteGenerator.dailyDeterministicSeed()
+        )
+        _uiState.update { it.copy(settings = updated, preview = preview) }
     }
 
     fun toggleAutoSchedule(enabled: Boolean) {
@@ -130,10 +215,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 settings = updated,
                 snackbarMessage = if (enabled) {
-                    "Auto-patch enabled (Day ${updated.scheduleDayOfMonth} of every month)"
+                    "${updated.scheduleFrequency.label} automated release cycle enabled"
                 } else {
-                    "Auto-patch disabled"
+                    "Automated release cycle paused"
                 }
+            )
+        }
+    }
+
+    fun updateScheduleFrequency(frequency: ScheduleFrequency) {
+        val updated = _uiState.value.settings.copy(
+            scheduleFrequency = frequency,
+            lastAutoRunPeriod = ""
+        )
+        storage.saveSettings(updated)
+        if (updated.autoScheduleEnabled) {
+            MonthlyPatchWorker.syncSchedule(getApplication(), true)
+        }
+        _uiState.update {
+            it.copy(
+                settings = updated,
+                snackbarMessage = "Schedule cadence set to ${frequency.label}"
             )
         }
     }
@@ -148,7 +250,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun fetchRemoteRepos() {
         val token = _uiState.value.settings.githubToken
         if (token.isBlank()) {
-            _uiState.update { it.copy(snackbarMessage = "Add your GitHub token in Config first") }
+            _uiState.update { it.copy(snackbarMessage = "Configure your GitHub token in Config first") }
             return
         }
         _uiState.update { it.copy(isFetchingRemoteRepos = true) }
@@ -162,7 +264,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update {
                     it.copy(
                         isFetchingRemoteRepos = false,
-                        snackbarMessage = err.message ?: "Failed to load repositories"
+                        snackbarMessage = err.message ?: "Unable to fetch repositories"
                     )
                 }
             }
@@ -190,10 +292,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         storage.saveRepos(current)
+        val label = if (added == 1) "repository" else "repositories"
         _uiState.update {
             it.copy(
                 repos = current,
-                snackbarMessage = if (added > 0) "Added $added app repositories" else "Selected repos already added"
+                snackbarMessage = if (added > 0) "Imported $added $label" else "Selected repositories already added"
             )
         }
     }
@@ -205,7 +308,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val full = "$o/$r"
         val current = _uiState.value.repos.toMutableList()
         if (current.any { it.fullName.equals(full, ignoreCase = true) }) {
-            _uiState.update { it.copy(snackbarMessage = "$full is already in your list") }
+            _uiState.update { it.copy(snackbarMessage = "$full is already managed") }
             return
         }
         current.add(
@@ -237,12 +340,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_uiState.value.isPatchingBatch) return
         val settings = _uiState.value.settings
         if (settings.githubToken.isBlank()) {
-            _uiState.update { it.copy(snackbarMessage = "Connect your GitHub token in Config first") }
+            _uiState.update { it.copy(snackbarMessage = "Link your GitHub token in Config first") }
             return
         }
         val toRun = targetRepos ?: _uiState.value.repos.filter { it.enabled }
         if (toRun.isEmpty()) {
-            _uiState.update { it.copy(snackbarMessage = "Enable or add at least one app repo first") }
+            _uiState.update { it.copy(snackbarMessage = "Enable at least one repository first") }
             return
         }
 
@@ -288,7 +391,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         liveProgress = state.liveProgress.map { p ->
                             if (p.repoId == repo.id) {
                                 p.copy(
-                                    statusText = if (log.success) "Patched → ${log.tagCreated}" else log.summary,
+                                    statusText = if (log.success) "Published → ${log.tagCreated}" else log.summary,
                                     isDone = true,
                                     isSuccess = log.success
                                 )
@@ -301,13 +404,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             storage.saveRepos(allRepos)
             storage.appendLogs(newLogs)
             val refreshedLogs = storage.loadLogs()
+            val noun = if (toRun.size == 1) "repository" else "repositories"
 
             _uiState.update {
                 it.copy(
                     repos = allRepos,
                     logs = refreshedLogs,
                     isPatchingBatch = false,
-                    snackbarMessage = "Done: $okCount/${toRun.size} apps updated on GitHub"
+                    snackbarMessage = "Deployment complete: $okCount of ${toRun.size} $noun updated"
                 )
             }
         }
@@ -315,6 +419,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearLogs() {
         storage.clearLogs()
-        _uiState.update { it.copy(logs = emptyList(), snackbarMessage = "Patch history cleared") }
+        _uiState.update { it.copy(logs = emptyList(), snackbarMessage = "Audit history cleared") }
     }
 }

@@ -59,13 +59,17 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -95,6 +99,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -111,6 +116,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -118,13 +124,16 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.patchpilot.app.data.ManagedRepo
 import com.patchpilot.app.data.PatchLogEntry
 import com.patchpilot.app.data.PatchMode
-import com.patchpilot.app.data.PatchNoteGenerator
 import com.patchpilot.app.data.PatchStyle
 import com.patchpilot.app.data.RemoteRepoItem
+import com.patchpilot.app.data.ScheduleFrequency
+import com.patchpilot.app.security.TokenVault
 import com.patchpilot.app.ui.theme.AccentAmber
 import com.patchpilot.app.ui.theme.AccentGreen
 import com.patchpilot.app.ui.theme.AccentRed
@@ -143,21 +152,44 @@ import java.util.Locale
 private enum class NavTab(val label: String, val icon: ImageVector) {
     CONTROL("Control", Icons.Rounded.Home),
     APPS("Apps", Icons.Rounded.Apps),
-    LOGS("Logs", Icons.Rounded.History),
+    LOGS("Audit", Icons.Rounded.History),
     CONFIG("Config", Icons.Rounded.Settings)
 }
 
 private val ScreenHorizontalPadding = 20.dp
-private val ScreenTopPadding = 14.dp
-private val ScreenBottomClearance = 108.dp
+private val ScreenTopPadding = 16.dp
+private val ScreenBottomClearance = 114.dp
 private val SectionSpacing = 14.dp
 
 @Composable
-fun PatchPilotApp(vm: MainViewModel = viewModel()) {
+fun PatchPilotApp(
+    isLocked: Boolean,
+    onRequestUnlock: () -> Unit,
+    onScreenPrivacyChanged: (Boolean) -> Unit,
+    onAppLockChanged: (Boolean) -> Unit,
+    vm: MainViewModel = viewModel()
+) {
     val state by vm.uiState.collectAsState()
     var currentTab by remember { mutableStateOf(NavTab.CONTROL) }
     val snackbarHostState = remember { SnackbarHostState() }
     val haptics = LocalHapticFeedback.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Sync privacy flag immediately whenever setting changes
+    LaunchedEffect(state.settings.screenPrivacyEnabled) {
+        onScreenPrivacyChanged(state.settings.screenPrivacyEnabled)
+    }
+
+    // Automatically refresh daily date & daily patch notes every time app opens or resumes
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                vm.refreshDailyStateIfNeeded()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(state.snackbarMessage) {
         val msg = state.snackbarMessage
@@ -167,96 +199,125 @@ fun PatchPilotApp(vm: MainViewModel = viewModel()) {
         }
     }
 
+    if (isLocked) {
+        AppLockScreen(onUnlock = onRequestUnlock)
+        return
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(ObsidianBg)
-            .statusBarsPadding()
     ) {
-        // Direction-aware smooth tab transition (120Hz-friendly spring/tween)
-        AnimatedContent(
-            targetState = currentTab,
-            transitionSpec = {
-                val forward = targetState.ordinal > initialState.ordinal
-                val slideIn = slideInHorizontally(
-                    animationSpec = tween(220, easing = FastOutSlowInEasing),
-                    initialOffsetX = { fullWidth -> if (forward) fullWidth / 14 else -fullWidth / 14 }
-                ) + fadeIn(animationSpec = tween(200, easing = FastOutSlowInEasing))
-                val slideOut = slideOutHorizontally(
-                    animationSpec = tween(180, easing = FastOutSlowInEasing),
-                    targetOffsetX = { fullWidth -> if (forward) -fullWidth / 14 else fullWidth / 14 }
-                ) + fadeOut(animationSpec = tween(150, easing = FastOutSlowInEasing))
-                slideIn togetherWith slideOut
-            },
-            label = "TabContentTransition",
-            modifier = Modifier.fillMaxSize()
-        ) { tab ->
-            when (tab) {
-                NavTab.CONTROL -> DashboardScreen(
-                    state = state,
-                    onRunAll = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        vm.runBatchPatch()
-                    },
-                    onShufflePreview = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        vm.shufflePreviewNotes()
-                    },
-                    onGoToApps = { currentTab = NavTab.APPS },
-                    onGoToConfig = { currentTab = NavTab.CONFIG }
-                )
-                NavTab.APPS -> AppsScreen(
-                    state = state,
-                    onFetchRemote = { vm.fetchRemoteRepos() },
-                    onImportSelected = { vm.importSelectedRemoteRepos(it) },
-                    onAddManual = { o, r, d, b -> vm.addManualRepo(o, r, d, b) },
-                    onUpdateRepo = { vm.updateRepo(it) },
-                    onDeleteRepo = { vm.deleteRepo(it) },
-                    onPatchSingle = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        vm.runBatchPatch(listOf(it))
-                    }
-                )
-                NavTab.LOGS -> LogsScreen(
-                    logs = state.logs,
-                    onClear = { vm.clearLogs() }
-                )
-                NavTab.CONFIG -> SettingsScreen(
-                    state = state,
-                    onSaveToken = { vm.saveTokenAndVerify(it) },
-                    onToggleAuto = { vm.toggleAutoSchedule(it) },
-                    onChangeDay = { vm.updateScheduleDay(it) },
-                    onChangeStyle = { vm.updatePatchStyle(it) },
-                    onChangeCustomTemplate = { vm.updateCustomNotesTemplate(it) }
-                )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+        ) {
+            AnimatedContent(
+                targetState = currentTab,
+                transitionSpec = {
+                    val forward = targetState.ordinal > initialState.ordinal
+                    val slideIn = slideInHorizontally(
+                        animationSpec = tween(210, easing = FastOutSlowInEasing),
+                        initialOffsetX = { fullWidth -> if (forward) fullWidth / 16 else -fullWidth / 16 }
+                    ) + fadeIn(animationSpec = tween(190, easing = FastOutSlowInEasing))
+                    val slideOut = slideOutHorizontally(
+                        animationSpec = tween(170, easing = FastOutSlowInEasing),
+                        targetOffsetX = { fullWidth -> if (forward) -fullWidth / 16 else fullWidth / 16 }
+                    ) + fadeOut(animationSpec = tween(140, easing = FastOutSlowInEasing))
+                    slideIn togetherWith slideOut
+                },
+                label = "TabContentTransition",
+                modifier = Modifier.fillMaxSize()
+            ) { tab ->
+                when (tab) {
+                    NavTab.CONTROL -> DashboardScreen(
+                        state = state,
+                        onRunAll = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            vm.runBatchPatch()
+                        },
+                        onShufflePreview = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            vm.shufflePreviewNotes()
+                        },
+                        onGoToApps = { currentTab = NavTab.APPS },
+                        onGoToConfig = { currentTab = NavTab.CONFIG }
+                    )
+                    NavTab.APPS -> AppsScreen(
+                        state = state,
+                        onFetchRemote = { vm.fetchRemoteRepos() },
+                        onImportSelected = { vm.importSelectedRemoteRepos(it) },
+                        onAddManual = { o, r, d, b -> vm.addManualRepo(o, r, d, b) },
+                        onUpdateRepo = { vm.updateRepo(it) },
+                        onDeleteRepo = { vm.deleteRepo(it) },
+                        onPatchSingle = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            vm.runBatchPatch(listOf(it))
+                        }
+                    )
+                    NavTab.LOGS -> LogsScreen(
+                        logs = state.logs,
+                        onClear = { vm.clearLogs() }
+                    )
+                    NavTab.CONFIG -> SettingsScreen(
+                        state = state,
+                        onSaveToken = { vm.saveTokenAndVerify(it) },
+                        onRevokeToken = { vm.revokeLocalToken() },
+                        onToggleAuto = { vm.toggleAutoSchedule(it) },
+                        onChangeFrequency = { vm.updateScheduleFrequency(it) },
+                        onChangeDay = { vm.updateScheduleDay(it) },
+                        onChangeStyle = { vm.updatePatchStyle(it) },
+                        onChangeCustomTemplate = { vm.updateCustomNotesTemplate(it) },
+                        onToggleAppLock = { enabled ->
+                            vm.toggleAppLock(enabled)
+                            onAppLockChanged(enabled)
+                        },
+                        onToggleScreenPrivacy = { vm.toggleScreenPrivacy(it) }
+                    )
+                }
             }
         }
 
-        // Soft bottom fade scrim so scrolling cards glide smoothly under the floating capsule bar
+        // Clean top status-bar gradient scrim so scrolling cards never collide harshly with clock icons
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .height(14.dp)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(ObsidianBg, Color.Transparent)
+                    )
+                )
+        )
+
+        // Smooth bottom gradient scrim behind floating capsule bar
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(112.dp)
+                .height(116.dp)
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
                             Color.Transparent,
-                            ObsidianBg.copy(alpha = 0.85f),
+                            ObsidianBg.copy(alpha = 0.88f),
                             ObsidianBg
                         )
                     )
                 )
         )
 
-        // Floating Snackbar cleanly positioned above the capsule nav bar
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 84.dp)
+                .padding(bottom = 86.dp)
         ) { data ->
             Snackbar(
                 snackbarData = data,
@@ -266,7 +327,6 @@ fun PatchPilotApp(vm: MainViewModel = viewModel()) {
             )
         }
 
-        // Floating Glass-Obsidian Capsule Navigation Bar
         CapsuleNavBar(
             selected = currentTab,
             onSelect = { tab ->
@@ -277,6 +337,75 @@ fun PatchPilotApp(vm: MainViewModel = viewModel()) {
             },
             modifier = Modifier.align(Alignment.BottomCenter)
         )
+    }
+}
+
+@Composable
+private fun AppLockScreen(onUnlock: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ObsidianBg)
+            .padding(28.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        ObsidianCard {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Surface(
+                    color = ObsidianSurfaceElevated,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, ObsidianBorder),
+                    modifier = Modifier.size(60.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = "Locked",
+                            tint = CrispWhite,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    text = "PatchPilot Locked",
+                    color = CrispWhite,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Authenticate with biometrics or device PIN to access your release console.",
+                    color = SoftGrey,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp
+                )
+                Spacer(Modifier.height(20.dp))
+                Button(
+                    onClick = onUnlock,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = CrispWhite, contentColor = ObsidianBg)
+                ) {
+                    Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(19.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Authenticate",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -300,15 +429,17 @@ private fun ScreenHeader(
                 fontSize = 11.sp,
                 letterSpacing = 2.sp,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 1
+                maxLines = 1,
+                softWrap = false
             )
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(3.dp))
             Text(
                 text = title,
                 color = CrispWhite,
-                fontSize = 24.sp,
+                fontSize = 23.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -333,7 +464,7 @@ private fun CapsuleNavBar(
         contentAlignment = Alignment.Center
     ) {
         Surface(
-            color = ObsidianSurfaceElevated.copy(alpha = 0.94f),
+            color = ObsidianSurfaceElevated.copy(alpha = 0.95f),
             shape = RoundedCornerShape(32.dp),
             border = BorderStroke(1.dp, ObsidianBorder),
             shadowElevation = 16.dp
@@ -354,12 +485,12 @@ private fun CapsuleNavBar(
                     val isSelected = tab == selected
                     val bgColor by animateColorAsState(
                         targetValue = if (isSelected) CrispWhite else Color.Transparent,
-                        animationSpec = tween(200, easing = FastOutSlowInEasing),
+                        animationSpec = tween(190, easing = FastOutSlowInEasing),
                         label = "navBg"
                     )
                     val contentColor by animateColorAsState(
                         targetValue = if (isSelected) ObsidianBg else SoftGrey,
-                        animationSpec = tween(200, easing = FastOutSlowInEasing),
+                        animationSpec = tween(190, easing = FastOutSlowInEasing),
                         label = "navTint"
                     )
 
@@ -384,8 +515,8 @@ private fun CapsuleNavBar(
                         )
                         AnimatedVisibility(
                             visible = isSelected,
-                            enter = fadeIn(tween(180)) + slideInHorizontally(tween(180)) { -it / 3 },
-                            exit = fadeOut(tween(120))
+                            enter = fadeIn(tween(170)) + slideInHorizontally(tween(170)) { -it / 3 },
+                            exit = fadeOut(tween(110))
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Spacer(Modifier.width(7.dp))
@@ -394,7 +525,8 @@ private fun CapsuleNavBar(
                                     color = contentColor,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -415,6 +547,7 @@ private fun DashboardScreen(
 ) {
     val enabledCount = state.repos.count { it.enabled }
     val isConnected = state.settings.githubToken.isNotBlank()
+    var showRawMarkdown by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -428,13 +561,13 @@ private fun DashboardScreen(
     ) {
         item(key = "dash_header", contentType = "header") {
             ScreenHeader(
-                overline = "PATCHPILOT",
-                title = PatchNoteGenerator.currentMonthYear(),
+                overline = "RELEASE CONSOLE",
+                title = state.activeDisplayDate,
                 trailing = {
                     StatusPill(
                         text = if (isConnected) {
-                            state.settings.githubUsername.ifBlank { "Connected" }
-                        } else "Not Linked",
+                            "@${state.settings.githubUsername.ifBlank { "linked" }}"
+                        } else "Unlinked",
                         dotColor = if (isConnected) AccentGreen else AccentAmber,
                         onClick = onGoToConfig
                     )
@@ -442,7 +575,7 @@ private fun DashboardScreen(
             )
         }
 
-        // Equal-height aligned metrics row
+        // Calibrated 50/50 metric grid
         item(key = "dash_metrics", contentType = "metrics") {
             Row(
                 modifier = Modifier
@@ -454,7 +587,7 @@ private fun DashboardScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight(),
-                    label = "ACTIVE APPS",
+                    label = "ACTIVE REPOS",
                     value = "$enabledCount / ${state.repos.size}",
                     onClick = onGoToApps
                 )
@@ -462,16 +595,16 @@ private fun DashboardScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight(),
-                    label = "AUTO CYCLE",
+                    label = "AUTOMATION",
                     value = if (state.settings.autoScheduleEnabled) {
-                        "Day ${state.settings.scheduleDayOfMonth}"
+                        state.settings.scheduleFrequency.label
                     } else "Manual",
                     onClick = onGoToConfig
                 )
             }
         }
 
-        // Primary one-tap action card
+        // Primary Deployment Action Card
         item(key = "dash_action", contentType = "action") {
             val interactionSource = remember { MutableInteractionSource() }
             val pressed by interactionSource.collectIsPressedAsState()
@@ -481,16 +614,45 @@ private fun DashboardScreen(
                 label = "btnScale"
             )
 
+            val deployLabel = when {
+                enabledCount <= 0 -> "Add Repositories First"
+                enabledCount == 1 -> "Publish Patch to 1 Repository"
+                else -> "Publish Patch to $enabledCount Repositories"
+            }
+
             ObsidianCard {
-                Text(
-                    text = "One-Tap Monthly Patch",
-                    color = CrispWhite,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Release Dispatch",
+                        color = CrispWhite,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Surface(
+                        color = ObsidianSurfaceElevated,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, ObsidianBorder)
+                    ) {
+                        Text(
+                            text = state.activeDateIso,
+                            color = SoftGrey,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Pushes a clean security & optimization patch release to all enabled GitHub app repos without changing core code.",
+                    text = "Publishes versioned security and stability releases across all active GitHub repositories without altering core source code.",
                     color = SoftGrey,
                     fontSize = 13.sp,
                     lineHeight = 19.sp
@@ -523,7 +685,13 @@ private fun DashboardScreen(
                             color = CrispWhite
                         )
                         Spacer(Modifier.width(10.dp))
-                        Text("Patching Apps...", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = "Publishing Releases...",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     } else {
                         Icon(
                             imageVector = Icons.Rounded.RocketLaunch,
@@ -532,9 +700,12 @@ private fun DashboardScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = if (enabledCount > 0) "Patch $enabledCount Apps Now" else "Add Apps First",
+                            text = deployLabel,
                             fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -545,7 +716,7 @@ private fun DashboardScreen(
                     exit = fadeOut() + shrinkVertically()
                 ) {
                     Text(
-                        text = "Link your GitHub token in Config to unlock patching.",
+                        text = "Configure your encrypted GitHub token in Config to authorize releases.",
                         color = AccentAmber,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(top = 10.dp)
@@ -554,7 +725,7 @@ private fun DashboardScreen(
             }
         }
 
-        // Smooth live progress feed
+        // Live Deployment Progress
         if (state.liveProgress.isNotEmpty()) {
             item(key = "dash_progress", contentType = "progress") {
                 ObsidianCard {
@@ -563,7 +734,7 @@ private fun DashboardScreen(
                     else doneCount.toFloat() / state.liveProgress.size.toFloat()
                     val animatedProgress by animateFloatAsState(
                         targetValue = targetFraction,
-                        animationSpec = tween(260, easing = FastOutSlowInEasing),
+                        animationSpec = tween(250, easing = FastOutSlowInEasing),
                         label = "batchProgress"
                     )
 
@@ -573,7 +744,7 @@ private fun DashboardScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "LIVE EXECUTION",
+                            text = "DEPLOYMENT PIPELINE",
                             color = MutedGrey,
                             fontSize = 11.sp,
                             letterSpacing = 1.6.sp,
@@ -658,7 +829,7 @@ private fun DashboardScreen(
             }
         }
 
-        // Patch Note Preview card
+        // Daily Auto-Updating Release Bulletin Preview
         item(key = "dash_preview", contentType = "preview") {
             ObsidianCard {
                 Row(
@@ -668,63 +839,196 @@ private fun DashboardScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "PATCH NOTE PREVIEW",
+                            text = "DAILY RELEASE BULLETIN",
                             color = MutedGrey,
                             fontSize = 11.sp,
                             letterSpacing = 1.6.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
                             text = state.settings.patchStyle.label,
                             color = SoftGrey,
-                            fontSize = 12.sp
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Surface(
-                        color = ObsidianSurfaceElevated,
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, ObsidianBorder),
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .clickable { onShufflePreview() }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "Shuffle preview",
-                                tint = CrispWhite,
-                                modifier = Modifier.size(18.dp)
-                            )
+                        Surface(
+                            color = ObsidianSurfaceElevated,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, ObsidianBorder),
+                            modifier = Modifier
+                                .height(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { showRawMarkdown = !showRawMarkdown }
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 10.dp)
+                            ) {
+                                Text(
+                                    text = if (showRawMarkdown) "Formatted" else "Markdown",
+                                    color = CrispWhite,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                        Surface(
+                            color = ObsidianSurfaceElevated,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, ObsidianBorder),
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .clickable { onShufflePreview() }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "Regenerate bulletin",
+                                    tint = CrispWhite,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
                         }
                     }
                 }
+
                 Spacer(Modifier.height(12.dp))
+
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(ObsidianBg)
-                        .border(1.dp, ObsidianBorderSubtle, RoundedCornerShape(12.dp))
+                        .border(1.dp, ObsidianBorderSubtle, RoundedCornerShape(14.dp))
                         .padding(14.dp)
                 ) {
                     AnimatedContent(
-                        targetState = state.previewNotes,
+                        targetState = Pair(showRawMarkdown, state.preview),
                         transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
-                        label = "previewText"
-                    ) { previewText ->
-                        Text(
-                            text = previewText,
-                            color = Color(0xFFD1D5DB),
-                            fontSize = 12.sp,
-                            fontFamily = FontFamily.Monospace,
-                            lineHeight = 18.sp
-                        )
+                        label = "bulletinPreview"
+                    ) { (rawMode, model) ->
+                        if (rawMode) {
+                            Text(
+                                text = model.markdown,
+                                color = Color(0xFFD1D5DB),
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                lineHeight = 17.sp
+                            )
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = model.headline,
+                                    color = CrispWhite,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    lineHeight = 19.sp
+                                )
+
+                                // Metadata pills (Auto-updates daily)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    MetaTag(
+                                        label = "PATCH",
+                                        value = model.patchLevelDate,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    MetaTag(
+                                        label = "ADVISORY",
+                                        value = model.advisoryId,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+
+                                HorizontalDivider(color = ObsidianBorderSubtle)
+
+                                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    model.highlights.forEach { bullet ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.Top
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .padding(top = 7.dp)
+                                                    .size(5.dp)
+                                                    .clip(CircleShape)
+                                                    .background(SoftGrey)
+                                            )
+                                            Spacer(Modifier.width(10.dp))
+                                            Text(
+                                                text = bullet,
+                                                color = Color(0xFFD6DAE3),
+                                                fontSize = 12.sp,
+                                                lineHeight = 18.sp,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Text(
+                                    text = model.footerNote,
+                                    color = MutedGrey,
+                                    fontSize = 11.sp,
+                                    lineHeight = 16.sp
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MetaTag(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(ObsidianSurface)
+            .border(1.dp, ObsidianBorderSubtle, RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 7.dp)
+    ) {
+        Text(
+            text = label,
+            color = MutedGrey,
+            fontSize = 9.sp,
+            letterSpacing = 1.2.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = value,
+            color = CrispWhite,
+            fontSize = 12.sp,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -742,6 +1046,8 @@ private fun AppsScreen(
     var showManualDialog by remember { mutableStateOf(false) }
     var editingRepo by remember { mutableStateOf<ManagedRepo?>(null) }
 
+    val countTitle = if (state.repos.size == 1) "1 Repository" else "${state.repos.size} Repositories"
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
@@ -754,12 +1060,12 @@ private fun AppsScreen(
     ) {
         item(key = "apps_header", contentType = "header") {
             ScreenHeader(
-                overline = "REPOSITORIES",
-                title = "${state.repos.size} Managed Apps"
+                overline = "PORTFOLIO",
+                title = countTitle
             )
         }
 
-        // Balanced full-width 50/50 action bar so buttons never crowd the header
+        // Strict 50/50 full-width buttons with maxLines=1 & softWrap=false (zero vertical wrapping ever)
         item(key = "apps_actions", contentType = "actions") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -772,7 +1078,7 @@ private fun AppsScreen(
                     },
                     modifier = Modifier
                         .weight(1f)
-                        .height(46.dp),
+                        .height(48.dp),
                     shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, ObsidianBorder),
                     contentPadding = PaddingValues(horizontal = 12.dp)
@@ -784,13 +1090,20 @@ private fun AppsScreen(
                         tint = CrispWhite
                     )
                     Spacer(Modifier.width(7.dp))
-                    Text("Import GitHub", color = CrispWhite, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        text = "Import",
+                        color = CrispWhite,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
                 Button(
                     onClick = { showManualDialog = true },
                     modifier = Modifier
                         .weight(1f)
-                        .height(46.dp),
+                        .height(48.dp),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = CrispWhite, contentColor = ObsidianBg),
                     contentPadding = PaddingValues(horizontal = 12.dp)
@@ -801,7 +1114,13 @@ private fun AppsScreen(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text("Add Repo", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = "Add Manual",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }
@@ -810,14 +1129,14 @@ private fun AppsScreen(
             item(key = "apps_empty", contentType = "empty") {
                 ObsidianCard {
                     Text(
-                        text = "No apps added yet",
+                        text = "No repositories configured",
                         color = CrispWhite,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "Tap Import GitHub to pull all your repositories automatically, or tap Add Repo to enter one manually.",
+                        text = "Select Import to load repositories directly from your GitHub account, or Add Manual to register an owner/repository pair.",
                         color = SoftGrey,
                         fontSize = 13.sp,
                         lineHeight = 19.sp
@@ -937,7 +1256,7 @@ private fun RepoItemCard(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = if (repo.lastKnownTag.isNotBlank()) "Latest: ${repo.lastKnownTag}" else "Not patched yet",
+                    text = if (repo.lastKnownTag.isNotBlank()) "Latest: ${repo.lastKnownTag}" else "No release published yet",
                     color = MutedGrey,
                     fontSize = 11.sp,
                     maxLines = 1,
@@ -961,7 +1280,7 @@ private fun RepoItemCard(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.Tune,
-                            contentDescription = "Configure",
+                            contentDescription = "Configure repository",
                             tint = SoftGrey,
                             modifier = Modifier.size(17.dp)
                         )
@@ -983,10 +1302,12 @@ private fun RepoItemCard(
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        text = "Patch",
+                        text = "Publish",
                         color = if (isBusy) MutedGrey else CrispWhite,
                         fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -1013,8 +1334,8 @@ private fun LogsScreen(
     ) {
         item(key = "logs_header", contentType = "header") {
             ScreenHeader(
-                overline = "ACTIVITY",
-                title = "Patch History",
+                overline = "TELEMETRY",
+                title = "Audit History",
                 trailing = if (logs.isNotEmpty()) {
                     {
                         Surface(
@@ -1036,7 +1357,14 @@ private fun LogsScreen(
                                     tint = SoftGrey,
                                     modifier = Modifier.size(15.dp)
                                 )
-                                Text("Clear", color = SoftGrey, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                Text(
+                                    text = "Clear",
+                                    color = SoftGrey,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                         }
                     }
@@ -1048,14 +1376,14 @@ private fun LogsScreen(
             item(key = "logs_empty", contentType = "empty") {
                 ObsidianCard {
                     Text(
-                        text = "No patch runs yet",
+                        text = "No release activity recorded",
                         color = CrispWhite,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "Every manual and scheduled monthly patch release will be logged here.",
+                        text = "Manual and scheduled release dispatches will appear here with full timestamps and changelogs.",
                         color = SoftGrey,
                         fontSize = 13.sp,
                         lineHeight = 19.sp
@@ -1141,10 +1469,12 @@ private fun LogEntryCard(
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = if (expanded) "Hide notes" else "View notes",
+                        text = if (expanded) "Hide bulletin" else "View bulletin",
                         color = SoftGrey,
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false
                     )
                     Icon(
                         imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
@@ -1186,14 +1516,19 @@ private fun LogEntryCard(
 private fun SettingsScreen(
     state: MainUiState,
     onSaveToken: (String) -> Unit,
+    onRevokeToken: () -> Unit,
     onToggleAuto: (Boolean) -> Unit,
+    onChangeFrequency: (ScheduleFrequency) -> Unit,
     onChangeDay: (Int) -> Unit,
     onChangeStyle: (PatchStyle) -> Unit,
-    onChangeCustomTemplate: (String) -> Unit
+    onChangeCustomTemplate: (String) -> Unit,
+    onToggleAppLock: (Boolean) -> Unit,
+    onToggleScreenPrivacy: (Boolean) -> Unit
 ) {
-    var tokenInput by remember(state.settings.githubToken) { mutableStateOf(state.settings.githubToken) }
+    var tokenInput by remember { mutableStateOf("") }
     var showToken by remember { mutableStateOf(false) }
     var customInput by remember(state.settings.customNotesTemplate) { mutableStateOf(state.settings.customNotesTemplate) }
+    val hasStoredToken = state.settings.githubToken.isNotBlank()
 
     LazyColumn(
         modifier = Modifier
@@ -1209,23 +1544,58 @@ private fun SettingsScreen(
     ) {
         item(key = "cfg_header", contentType = "header") {
             ScreenHeader(
-                overline = "CONFIGURATION",
+                overline = "SECURITY & CONFIG",
                 title = "Settings"
             )
         }
 
-        // GitHub Token Card
+        // Encrypted GitHub Vault Card
         item(key = "cfg_token", contentType = "token") {
             ObsidianCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = null,
+                            tint = if (hasStoredToken) AccentGreen else CrispWhite,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "GitHub Token Vault",
+                            color = CrispWhite,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Surface(
+                        color = ObsidianSurfaceElevated,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, ObsidianBorder)
+                    ) {
+                        Text(
+                            text = "AES-256-GCM",
+                            color = SoftGrey,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "GitHub Personal Access Token",
-                    color = CrispWhite,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(Modifier.height(5.dp))
-                Text(
-                    text = "Stored strictly on your phone. Use a Fine-grained token (Contents: Read & Write) or Classic token with 'repo' scope.",
+                    text = if (hasStoredToken) {
+                        "Active encrypted credential: ${TokenVault.maskToken(state.settings.githubToken)} (@${state.settings.githubUsername.ifBlank { "verified" }})"
+                    } else {
+                        "Encrypted at rest with Android Keystore hardware keys. Never transmitted outside api.github.com."
+                    },
                     color = SoftGrey,
                     fontSize = 12.sp,
                     lineHeight = 18.sp
@@ -1236,7 +1606,13 @@ private fun SettingsScreen(
                     onValueChange = { tokenInput = it },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    placeholder = { Text("ghp_xxxxxxxxxxxx", color = MutedGrey, fontSize = 13.sp) },
+                    placeholder = {
+                        Text(
+                            text = if (hasStoredToken) "Paste new token to rotate..." else "ghp_xxxxxxxxxxxxxxxxxxxx",
+                            color = MutedGrey,
+                            fontSize = 13.sp
+                        )
+                    },
                     visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
                         IconButton(onClick = { showToken = !showToken }) {
@@ -1251,32 +1627,106 @@ private fun SettingsScreen(
                     shape = RoundedCornerShape(12.dp)
                 )
                 Spacer(Modifier.height(12.dp))
-                Button(
-                    onClick = { onSaveToken(tokenInput) },
-                    enabled = !state.isVerifyingToken && tokenInput.isNotBlank(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = CrispWhite,
-                        contentColor = ObsidianBg,
-                        disabledContainerColor = ObsidianSurfaceElevated,
-                        disabledContentColor = MutedGrey
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (state.isVerifyingToken) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = CrispWhite)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Verifying...", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    } else {
-                        Text("Save & Verify Connection", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Button(
+                        onClick = {
+                            onSaveToken(tokenInput)
+                            tokenInput = ""
+                        },
+                        enabled = !state.isVerifyingToken && tokenInput.isNotBlank(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CrispWhite,
+                            contentColor = ObsidianBg,
+                            disabledContainerColor = ObsidianSurfaceElevated,
+                            disabledContentColor = MutedGrey
+                        )
+                    ) {
+                        if (state.isVerifyingToken) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = CrispWhite)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Verifying...", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                        } else {
+                            Text(
+                                text = if (hasStoredToken) "Rotate Token" else "Encrypt & Verify",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+
+                    if (hasStoredToken) {
+                        OutlinedButton(
+                            onClick = onRevokeToken,
+                            modifier = Modifier.height(48.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, AccentRed.copy(alpha = 0.55f)),
+                            contentPadding = PaddingValues(horizontal = 14.dp)
+                        ) {
+                            Text(
+                                text = "Erase",
+                                color = AccentRed,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // Monthly Auto Schedule Card
+        // Security Protection Controls Card
+        item(key = "cfg_security", contentType = "security") {
+            ObsidianCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.Security,
+                        contentDescription = null,
+                        tint = CrispWhite,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Device Security",
+                        color = CrispWhite,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+
+                SecurityToggleRow(
+                    title = "Biometric / PIN App Lock",
+                    subtitle = "Require device authentication whenever PatchPilot opens",
+                    checked = state.settings.appLockEnabled,
+                    onCheckedChange = onToggleAppLock
+                )
+
+                HorizontalDivider(
+                    color = ObsidianBorderSubtle,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                )
+
+                SecurityToggleRow(
+                    title = "Screen Capture Protection",
+                    subtitle = "Block screenshots, screen recordings & app-switcher previews",
+                    checked = state.settings.screenPrivacyEnabled,
+                    onCheckedChange = onToggleScreenPrivacy
+                )
+            }
+        }
+
+        // Automated Release Schedule Card (Daily / Weekly / Monthly)
         item(key = "cfg_schedule", contentType = "schedule") {
             ObsidianCard {
                 Row(
@@ -1306,14 +1756,16 @@ private fun SettingsScreen(
                         Spacer(Modifier.width(12.dp))
                         Column {
                             Text(
-                                text = "Auto-Patch Every Month",
+                                text = "Automated Release Cycle",
                                 color = CrispWhite,
                                 fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = "Runs silently via Android WorkManager",
+                                text = "Background dispatch via WorkManager",
                                 color = SoftGrey,
                                 fontSize = 11.sp
                             )
@@ -1329,54 +1781,113 @@ private fun SettingsScreen(
 
                 Spacer(Modifier.height(14.dp))
                 HorizontalDivider(color = ObsidianBorderSubtle)
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(14.dp))
 
+                Text(
+                    text = "Update Cadence",
+                    color = SoftGrey,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Spacer(Modifier.height(8.dp))
+
+                // Crisp 3-way segmented pill selector (Daily / Weekly / Monthly)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ObsidianBg)
+                        .border(1.dp, ObsidianBorder, RoundedCornerShape(12.dp))
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = "Monthly Run Day",
-                        color = SoftGrey,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Surface(
-                        color = ObsidianSurfaceElevated,
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, ObsidianBorder)
-                    ) {
-                        Text(
-                            text = "Day ${state.settings.scheduleDayOfMonth}",
-                            color = CrispWhite,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    ScheduleFrequency.entries.forEach { freq ->
+                        val isSelected = state.settings.scheduleFrequency == freq
+                        val bg by animateColorAsState(
+                            targetValue = if (isSelected) CrispWhite else Color.Transparent,
+                            animationSpec = tween(180),
+                            label = "freqBg"
+                        )
+                        val fg by animateColorAsState(
+                            targetValue = if (isSelected) ObsidianBg else SoftGrey,
+                            animationSpec = tween(180),
+                            label = "freqFg"
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(38.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(bg)
+                                .clickable { onChangeFrequency(freq) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = freq.label,
+                                color = fg,
+                                fontSize = 12.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = state.settings.scheduleFrequency == ScheduleFrequency.MONTHLY,
+                    enter = fadeIn(tween(180)) + expandVertically(tween(200)),
+                    exit = fadeOut(tween(120)) + shrinkVertically(tween(160))
+                ) {
+                    Column(modifier = Modifier.padding(top = 14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Monthly Execution Day",
+                                color = SoftGrey,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Surface(
+                                color = ObsidianSurfaceElevated,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, ObsidianBorder)
+                            ) {
+                                Text(
+                                    text = "Day ${state.settings.scheduleDayOfMonth}",
+                                    color = CrispWhite,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Slider(
+                            value = state.settings.scheduleDayOfMonth.toFloat(),
+                            onValueChange = { onChangeDay(it.toInt()) },
+                            valueRange = 1f..28f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = CrispWhite,
+                                activeTrackColor = CrispWhite,
+                                inactiveTrackColor = ObsidianBorder,
+                                activeTickColor = Color.Transparent,
+                                inactiveTickColor = Color.Transparent
+                            )
                         )
                     }
                 }
-                Spacer(Modifier.height(4.dp))
-                Slider(
-                    value = state.settings.scheduleDayOfMonth.toFloat(),
-                    onValueChange = { onChangeDay(it.toInt()) },
-                    valueRange = 1f..28f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = CrispWhite,
-                        activeTrackColor = CrispWhite,
-                        inactiveTrackColor = ObsidianBorder,
-                        activeTickColor = Color.Transparent,
-                        inactiveTickColor = Color.Transparent
-                    )
-                )
             }
         }
 
-        // Patch Text Style Card
+        // Release Bulletin Style Card
         item(key = "cfg_style", contentType = "style") {
             ObsidianCard {
                 Text(
-                    text = "Monthly Patch Text Style",
+                    text = "Release Bulletin Format",
                     color = CrispWhite,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold
@@ -1400,27 +1911,35 @@ private fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(rowBg)
                                 .border(1.dp, borderColor, RoundedCornerShape(12.dp))
                                 .clickable { onChangeStyle(style) }
-                                .padding(horizontal = 14.dp),
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(
-                                text = style.label,
-                                color = if (selected) CrispWhite else SoftGrey,
-                                fontSize = 13.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = style.label,
+                                    color = if (selected) CrispWhite else SoftGrey,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = style.subtitle,
+                                    color = MutedGrey,
+                                    fontSize = 11.sp
+                                )
+                            }
                             if (selected) {
+                                Spacer(Modifier.width(10.dp))
                                 Icon(
                                     imageVector = Icons.Rounded.Check,
                                     contentDescription = null,
                                     tint = CrispWhite,
-                                    modifier = Modifier.size(17.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
@@ -1444,7 +1963,7 @@ private fun SettingsScreen(
                             .height(124.dp),
                         placeholder = {
                             Text(
-                                "Use {{APP}}, {{VERSION}}, {{MONTH}}, {{DATE}} placeholders...",
+                                "Placeholders: {{APP}}, {{VERSION}}, {{DATE}}, {{MONTH}}, {{ADVISORY}}",
                                 color = MutedGrey,
                                 fontSize = 12.sp
                             )
@@ -1455,6 +1974,42 @@ private fun SettingsScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SecurityToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = CrispWhite,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                color = SoftGrey,
+                fontSize = 11.sp,
+                lineHeight = 16.sp
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = obsidianSwitchColors()
+        )
     }
 }
 
@@ -1492,7 +2047,7 @@ private fun ImportReposSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Import From GitHub",
+                    text = "Import Repositories",
                     color = CrispWhite,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold
@@ -1516,7 +2071,9 @@ private fun ImportReposSheet(
                             text = if (allPicked) "Clear All" else "Select All",
                             color = CrispWhite,
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -1528,7 +2085,7 @@ private fun ImportReposSheet(
                 onValueChange = { search = it },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                placeholder = { Text("Search your repos...", color = MutedGrey, fontSize = 13.sp) },
+                placeholder = { Text("Filter repositories...", color = MutedGrey, fontSize = 13.sp) },
                 colors = obsidianFieldColors(),
                 shape = RoundedCornerShape(12.dp)
             )
@@ -1604,7 +2161,7 @@ private fun ImportReposSheet(
                                     text = buildString {
                                         append(item.defaultBranch)
                                         if (item.isPrivate) append(" • Private")
-                                        if (isExisting) append(" • Already added")
+                                        if (isExisting) append(" • Added")
                                     },
                                     color = MutedGrey,
                                     fontSize = 11.sp
@@ -1616,6 +2173,7 @@ private fun ImportReposSheet(
             }
 
             Spacer(Modifier.height(14.dp))
+            val btnLabel = if (selected.size == 1) "Import 1 Repository" else "Import ${selected.size} Repositories"
             Button(
                 onClick = { onConfirm(selected.toList()) },
                 enabled = selected.isNotEmpty(),
@@ -1630,7 +2188,12 @@ private fun ImportReposSheet(
                     disabledContentColor = MutedGrey
                 )
             ) {
-                Text("Add ${selected.size} Selected Repos", fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = btnLabel,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
             Spacer(Modifier.height(14.dp))
         }
@@ -1654,7 +2217,7 @@ private fun AddManualRepoDialog(
         titleContentColor = CrispWhite,
         textContentColor = SoftGrey,
         shape = RoundedCornerShape(20.dp),
-        title = { Text("Add GitHub App Repo", fontSize = 18.sp, fontWeight = FontWeight.Bold) },
+        title = { Text("Add GitHub Repository", fontSize = 18.sp, fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -1663,7 +2226,7 @@ private fun AddManualRepoDialog(
                 OutlinedTextField(
                     value = owner,
                     onValueChange = { owner = it },
-                    label = { Text("GitHub Username / Owner") },
+                    label = { Text("GitHub Owner / Username") },
                     singleLine = true,
                     colors = obsidianFieldColors(),
                     shape = RoundedCornerShape(12.dp),
@@ -1681,7 +2244,7 @@ private fun AddManualRepoDialog(
                 OutlinedTextField(
                     value = displayName,
                     onValueChange = { displayName = it },
-                    label = { Text("App Display Name (optional)") },
+                    label = { Text("Display Name (optional)") },
                     singleLine = true,
                     colors = obsidianFieldColors(),
                     shape = RoundedCornerShape(12.dp),
@@ -1705,12 +2268,12 @@ private fun AddManualRepoDialog(
                 shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = CrispWhite, contentColor = ObsidianBg)
             ) {
-                Text("Add", fontWeight = FontWeight.SemiBold)
+                Text("Add", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = SoftGrey)
+                Text("Cancel", color = SoftGrey, maxLines = 1, softWrap = false)
             }
         }
     )
@@ -1750,7 +2313,7 @@ private fun EditRepoDialog(
                 OutlinedTextField(
                     value = displayName,
                     onValueChange = { displayName = it },
-                    label = { Text("App Name") },
+                    label = { Text("Display Name") },
                     singleLine = true,
                     colors = obsidianFieldColors(),
                     shape = RoundedCornerShape(12.dp),
@@ -1759,7 +2322,7 @@ private fun EditRepoDialog(
                 OutlinedTextField(
                     value = branch,
                     onValueChange = { branch = it },
-                    label = { Text("Branch") },
+                    label = { Text("Target Branch") },
                     singleLine = true,
                     colors = obsidianFieldColors(),
                     shape = RoundedCornerShape(12.dp),
@@ -1775,7 +2338,7 @@ private fun EditRepoDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(2.dp))
-                Text("Patch Mode", color = CrispWhite, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("Release Mode", color = CrispWhite, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 PatchMode.entries.forEach { mode ->
                     val isSelected = mode == selectedMode
                     Column(
@@ -1817,12 +2380,12 @@ private fun EditRepoDialog(
                 shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = CrispWhite, contentColor = ObsidianBg)
             ) {
-                Text("Save", fontWeight = FontWeight.SemiBold)
+                Text("Save", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = SoftGrey)
+                Text("Cancel", color = SoftGrey, maxLines = 1, softWrap = false)
             }
         }
     )
@@ -1889,7 +2452,8 @@ private fun StatCard(
                     fontSize = 10.sp,
                     letterSpacing = 1.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
+                    maxLines = 1,
+                    softWrap = false
                 )
                 Icon(
                     imageVector = Icons.Rounded.ChevronRight,
@@ -1902,9 +2466,10 @@ private fun StatCard(
             Text(
                 text = value,
                 color = CrispWhite,
-                fontSize = 21.sp,
+                fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -1944,6 +2509,7 @@ private fun StatusPill(
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
         }

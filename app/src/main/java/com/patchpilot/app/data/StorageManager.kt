@@ -1,6 +1,7 @@
 package com.patchpilot.app.data
 
 import android.content.Context
+import com.patchpilot.app.security.TokenVault
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -14,26 +15,70 @@ class StorageManager(context: Context) {
         val style = runCatching { PatchStyle.valueOf(styleName) }
             .getOrDefault(PatchStyle.SECURITY_STABILITY)
 
+        val freqName = prefs.getString("schedule_frequency", ScheduleFrequency.DAILY.name)
+            ?: ScheduleFrequency.DAILY.name
+        val frequency = runCatching { ScheduleFrequency.valueOf(freqName) }
+            .getOrDefault(ScheduleFrequency.DAILY)
+
+        // Read encrypted token; auto-migrate legacy plaintext token if present
+        val encryptedStored = prefs.getString("github_token_enc", null)
+        val token = if (!encryptedStored.isNullOrBlank()) {
+            TokenVault.decrypt(encryptedStored)
+        } else {
+            val legacyPlain = prefs.getString("github_token", "") ?: ""
+            if (legacyPlain.isNotBlank()) {
+                val enc = TokenVault.encrypt(legacyPlain)
+                prefs.edit()
+                    .putString("github_token_enc", enc)
+                    .remove("github_token")
+                    .apply()
+            }
+            legacyPlain
+        }
+
+        val lastPeriod = prefs.getString("last_auto_run_period", null)
+            ?: prefs.getString("last_auto_run_month", "")
+            ?: ""
+
         return AppSettings(
-            githubToken = prefs.getString("github_token", "") ?: "",
+            githubToken = token,
             githubUsername = prefs.getString("github_username", "") ?: "",
             autoScheduleEnabled = prefs.getBoolean("auto_schedule_enabled", false),
+            scheduleFrequency = frequency,
             scheduleDayOfMonth = prefs.getInt("schedule_day", 1).coerceIn(1, 28),
             patchStyle = style,
             customNotesTemplate = prefs.getString("custom_notes", "") ?: "",
-            lastAutoRunMonth = prefs.getString("last_auto_run_month", "") ?: ""
+            lastAutoRunPeriod = lastPeriod,
+            appLockEnabled = prefs.getBoolean("app_lock_enabled", false),
+            screenPrivacyEnabled = prefs.getBoolean("screen_privacy_enabled", true)
         )
     }
 
     fun saveSettings(settings: AppSettings) {
+        val encryptedToken = if (settings.githubToken.isNotBlank()) {
+            TokenVault.encrypt(settings.githubToken.trim())
+        } else ""
+
         prefs.edit()
-            .putString("github_token", settings.githubToken.trim())
+            .putString("github_token_enc", encryptedToken)
+            .remove("github_token")
             .putString("github_username", settings.githubUsername.trim())
             .putBoolean("auto_schedule_enabled", settings.autoScheduleEnabled)
+            .putString("schedule_frequency", settings.scheduleFrequency.name)
             .putInt("schedule_day", settings.scheduleDayOfMonth.coerceIn(1, 28))
             .putString("patch_style", settings.patchStyle.name)
             .putString("custom_notes", settings.customNotesTemplate)
-            .putString("last_auto_run_month", settings.lastAutoRunMonth)
+            .putString("last_auto_run_period", settings.lastAutoRunPeriod)
+            .putBoolean("app_lock_enabled", settings.appLockEnabled)
+            .putBoolean("screen_privacy_enabled", settings.screenPrivacyEnabled)
+            .apply()
+    }
+
+    fun wipeTokenOnly() {
+        prefs.edit()
+            .remove("github_token_enc")
+            .remove("github_token")
+            .remove("github_username")
             .apply()
     }
 
@@ -112,7 +157,7 @@ class StorageManager(context: Context) {
 
     fun appendLogs(newEntries: List<PatchLogEntry>) {
         val existing = loadLogs()
-        val combined = (newEntries + existing).take(120)
+        val combined = (newEntries + existing).take(150)
         val arr = JSONArray()
         combined.forEach { item ->
             val obj = JSONObject().apply {
