@@ -1,9 +1,7 @@
-# PatchPilot v2.1
+# PatchPilot v2.2
 
-Personal Android release automation console built for 120Hz fluidity and hardware-backed GitHub token security.
+Personal Android release automation console for managing GitHub app releases with zero edits required in your other repositories.
 
-## What's New in v2.1 (120Hz Smoothness Overhaul)
-- **Explicit 120Hz Display Lock:** Requests the highest native display refresh mode (`preferredDisplayModeId`) on launch and resume.
-- **Zero-Rebuild Tab Engine:** Replaced tearing-down `AnimatedContent` with `HorizontalPager(beyondBoundsPageCount = 3)` so all 4 screens stay live and swipeable with zero frame drops.
-- **GPU-Accelerated Capsule Bar:** Fixed-width capsule with a single white pill translated via `graphicsLayer { translationX }` synced 1:1 to swipe/tap motion (zero layout passes).
-- **Strong Skipping + Lean Card Layers:** Enabled Compose Strong Skipping, added `profileinstaller`, and removed unnecessary `animateContentSize` / `Surface` wrappers from static cards.
+## What's New in v2.2
+- **Automatic APK Carry-Over (Zero Repo Edits):** When publishing a patch release, PatchPilot automatically scans recent releases for the app's last published `.apk` (public or private repos), streams it safely through temporary cache, renames the version tag cleanly, attaches it to the new release's **Assets**, and deletes the temporary file immediately.
+- **Global & Per-Repo Controls:** Enabled by default for all existing and newly imported repos, with both a master toggle in **Config** and a per-repo switch inside **Configure** (so repos with their own CI APK builder can opt out).

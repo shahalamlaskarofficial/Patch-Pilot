@@ -13,7 +13,7 @@ enum class PatchMode(val label: String, val shortDesc: String) {
     ),
     RELEASE_ONLY(
         label = "Release Tag Only",
-        shortDesc = "Publishes a signed GitHub Release tag without committing any repository files."
+        shortDesc = "Publishes a GitHub Release tag without committing any repository files."
     )
 }
 
@@ -50,6 +50,7 @@ data class ManagedRepo(
     val defaultBranch: String = "main",
     val enabled: Boolean = true,
     val patchMode: PatchMode = PatchMode.SAFE_LOG_AND_RELEASE,
+    val carryOverApk: Boolean = true,
     val workflowFile: String = "",
     val lastKnownTag: String = "",
     val lastPatchedAt: Long = 0L
@@ -91,7 +92,8 @@ data class AppSettings(
     val customNotesTemplate: String = "",
     val lastAutoRunPeriod: String = "",
     val appLockEnabled: Boolean = false,
-    val screenPrivacyEnabled: Boolean = true
+    val screenPrivacyEnabled: Boolean = true,
+    val globalCarryOverApk: Boolean = true
 )
 
 @Immutable

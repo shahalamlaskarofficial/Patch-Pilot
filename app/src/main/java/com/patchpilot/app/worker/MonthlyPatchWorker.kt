@@ -51,7 +51,7 @@ class MonthlyPatchWorker(
             return Result.success()
         }
 
-        val api = GitHubApiClient()
+        val api = GitHubApiClient(applicationContext.cacheDir)
         val updatedRepos = repos.toMutableList()
         val logs = mutableListOf<PatchLogEntry>()
         var successCount = 0

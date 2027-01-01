@@ -51,6 +51,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -229,8 +230,6 @@ fun PatchPilotApp(
             .background(ObsidianBg)
             .statusBarsPadding()
     ) {
-        // Keep all 4 tabs pre-composed & warm in memory (beyondBoundsPageCount = 3)
-        // Eliminates 100% of cold screen-inflation stutter on tab tap or swipe!
         HorizontalPager(
             state = pagerState,
             beyondBoundsPageCount = 3,
@@ -276,6 +275,7 @@ fun PatchPilotApp(
                     onChangeDay = { vm.updateScheduleDay(it) },
                     onChangeStyle = { vm.updatePatchStyle(it) },
                     onChangeCustomTemplate = { vm.updateCustomNotesTemplate(it) },
+                    onToggleGlobalCarryApk = { vm.toggleGlobalCarryOverApk(it) },
                     onToggleAppLock = { enabled ->
                         vm.toggleAppLock(enabled)
                         onAppLockChanged(enabled)
@@ -285,7 +285,6 @@ fun PatchPilotApp(
             }
         }
 
-        // Crisp top fade right below status bar so scrolled content clips smoothly
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -298,7 +297,6 @@ fun PatchPilotApp(
                 )
         )
 
-        // Smooth bottom fade scrim behind floating capsule nav bar
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -331,7 +329,6 @@ fun PatchPilotApp(
             )
         }
 
-        // GPU-accelerated 120Hz Sliding Capsule Navigation Bar (zero relayout passes!)
         FluidCapsuleNavBar(
             pagerState = pagerState,
             onSelect = { tab -> navigateTo(tab) },
@@ -372,7 +369,6 @@ private fun FluidCapsuleNavBar(
                 val slotWidth = maxWidth / tabs.size
                 val slotWidthPx = with(density) { slotWidth.toPx() }
 
-                // Single white pill glides purely on GPU via graphicsLayer { translationX }
                 Box(
                     modifier = Modifier
                         .width(slotWidth)
@@ -386,7 +382,6 @@ private fun FluidCapsuleNavBar(
                         .background(CrispWhite)
                 )
 
-                // Fixed equal-width tab targets (zero layout shift on tap or swipe)
                 Row(
                     modifier = Modifier.fillMaxSize(),
                     verticalAlignment = Alignment.CenterVertically
@@ -601,10 +596,8 @@ private fun DashboardScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight(),
-                    label = "AUTOMATION",
-                    value = if (state.settings.autoScheduleEnabled) {
-                        state.settings.scheduleFrequency.label
-                    } else "Manual",
+                    label = "APK CARRY-OVER",
+                    value = if (state.settings.globalCarryOverApk) "Active" else "Off",
                     onClick = onGoToConfig
                 )
             }
@@ -658,7 +651,11 @@ private fun DashboardScreen(
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Publishes versioned security and stability releases across all active GitHub repositories without altering core source code.",
+                    text = if (state.settings.globalCarryOverApk) {
+                        "Publishes versioned security releases and carries over each app's latest APK automatically — zero repo edits required."
+                    } else {
+                        "Publishes versioned security and stability releases across all active GitHub repositories without altering core source code."
+                    },
                     color = SoftGrey,
                     fontSize = 13.sp,
                     lineHeight = 19.sp
@@ -1134,6 +1131,7 @@ private fun AppsScreen(
             items(state.repos, key = { it.id }, contentType = { "repo_card" }) { repo ->
                 RepoItemCard(
                     repo = repo,
+                    globalCarryOver = state.settings.globalCarryOverApk,
                     isBusy = state.isPatchingBatch,
                     onToggle = { enabled -> onUpdateRepo(repo.copy(enabled = enabled)) },
                     onEdit = { editingRepo = repo },
@@ -1186,11 +1184,14 @@ private fun AppsScreen(
 @Composable
 private fun RepoItemCard(
     repo: ManagedRepo,
+    globalCarryOver: Boolean,
     isBusy: Boolean,
     onToggle: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onPatchNow: () -> Unit
 ) {
+    val carryActive = globalCarryOver && repo.carryOverApk
+
     ObsidianCard {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1234,7 +1235,10 @@ private fun RepoItemCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = repo.patchMode.label,
+                    text = buildString {
+                        append(repo.patchMode.label)
+                        if (carryActive) append(" • APK Carry")
+                    },
                     color = SoftGrey,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
@@ -1507,6 +1511,7 @@ private fun SettingsScreen(
     onChangeDay: (Int) -> Unit,
     onChangeStyle: (PatchStyle) -> Unit,
     onChangeCustomTemplate: (String) -> Unit,
+    onToggleGlobalCarryApk: (Boolean) -> Unit,
     onToggleAppLock: (Boolean) -> Unit,
     onToggleScreenPrivacy: (Boolean) -> Unit
 ) {
@@ -1534,6 +1539,7 @@ private fun SettingsScreen(
             )
         }
 
+        // Encrypted GitHub Vault Card
         item(key = "cfg_token", contentType = "token") {
             ObsidianCard {
                 Row(
@@ -1672,6 +1678,63 @@ private fun SettingsScreen(
             }
         }
 
+        // Automatic APK Carry-Over Card (Zero Repo Edits Needed!)
+        item(key = "cfg_apk_carry", contentType = "apk_carry") {
+            ObsidianCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(ObsidianSurfaceElevated)
+                                .border(1.dp, ObsidianBorder, RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Android,
+                                contentDescription = null,
+                                tint = CrispWhite,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "Carry Over Previous APK",
+                                color = CrispWhite,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "Auto-attaches last APK to every new patch release",
+                                color = SoftGrey,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Switch(
+                        checked = state.settings.globalCarryOverApk,
+                        onCheckedChange = onToggleGlobalCarryApk,
+                        colors = obsidianSwitchColors()
+                    )
+                }
+            }
+        }
+
+        // Device Security Card
         item(key = "cfg_security", contentType = "security") {
             ObsidianCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1712,6 +1775,7 @@ private fun SettingsScreen(
             }
         }
 
+        // Auto Release Schedule Card
         item(key = "cfg_schedule", contentType = "schedule") {
             ObsidianCard(animateResize = true) {
                 Row(
@@ -1870,6 +1934,7 @@ private fun SettingsScreen(
             }
         }
 
+        // Release Bulletin Format Card
         item(key = "cfg_style", contentType = "style") {
             ObsidianCard(animateResize = true) {
                 Text(
@@ -2276,6 +2341,7 @@ private fun EditRepoDialog(
     var branch by remember { mutableStateOf(repo.defaultBranch) }
     var workflowFile by remember { mutableStateOf(repo.workflowFile) }
     var selectedMode by remember { mutableStateOf(repo.patchMode) }
+    var carryOverApk by remember { mutableStateOf(repo.carryOverApk) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -2323,6 +2389,38 @@ private fun EditRepoDialog(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ObsidianBg)
+                        .border(1.dp, ObsidianBorder, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Carry Over Previous APK",
+                            color = CrispWhite,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Copies last APK to this release's Assets",
+                            color = MutedGrey,
+                            fontSize = 10.sp
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(
+                        checked = carryOverApk,
+                        onCheckedChange = { carryOverApk = it },
+                        colors = obsidianSwitchColors()
+                    )
+                }
+
                 Spacer(Modifier.height(2.dp))
                 Text("Release Mode", color = CrispWhite, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 PatchMode.entries.forEach { mode ->
@@ -2359,7 +2457,8 @@ private fun EditRepoDialog(
                             displayName = displayName.trim().ifBlank { repo.repoName },
                             defaultBranch = branch.trim().ifBlank { "main" },
                             workflowFile = workflowFile.trim(),
-                            patchMode = selectedMode
+                            patchMode = selectedMode,
+                            carryOverApk = carryOverApk
                         )
                     )
                 },

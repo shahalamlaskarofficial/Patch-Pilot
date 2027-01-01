@@ -199,6 +199,32 @@ object PatchNoteGenerator {
         return "v$base-patch.$stamp"
     }
 
+    fun renameCarriedApk(originalName: String, sourceTag: String?, nextTag: String): String {
+        val cleanNext = nextTag.trim()
+        if (!sourceTag.isNullOrBlank()) {
+            val srcWithV = if (sourceTag.startsWith("v", ignoreCase = true)) sourceTag else "v$sourceTag"
+            val srcNoV = sourceTag.removePrefix("v").removePrefix("V")
+            val nextWithV = if (cleanNext.startsWith("v", ignoreCase = true)) cleanNext else "v$cleanNext"
+            val nextNoV = cleanNext.removePrefix("v").removePrefix("V")
+
+            if (originalName.contains(srcWithV, ignoreCase = true)) {
+                return originalName.replace(srcWithV, nextWithV, ignoreCase = true)
+            }
+            if (srcNoV.length >= 3 && originalName.contains(srcNoV, ignoreCase = true)) {
+                return originalName.replace(srcNoV, nextNoV, ignoreCase = true)
+            }
+        }
+
+        // Also update inline semver like v1.2.3 inside filename if present
+        val inlineVer = Regex("v\\d+\\.\\d+(?:\\.\\d+)?", RegexOption.IGNORE_CASE).find(originalName)
+        if (inlineVer != null) {
+            val nextWithV = if (cleanNext.startsWith("v", ignoreCase = true)) cleanNext else "v$cleanNext"
+            return originalName.replaceRange(inlineVer.range, nextWithV)
+        }
+
+        return originalName
+    }
+
     fun buildPatchLogMarkdown(
         existingContent: String?,
         tag: String,

@@ -49,7 +49,8 @@ class StorageManager(context: Context) {
             customNotesTemplate = prefs.getString("custom_notes", "") ?: "",
             lastAutoRunPeriod = lastPeriod,
             appLockEnabled = prefs.getBoolean("app_lock_enabled", false),
-            screenPrivacyEnabled = prefs.getBoolean("screen_privacy_enabled", true)
+            screenPrivacyEnabled = prefs.getBoolean("screen_privacy_enabled", true),
+            globalCarryOverApk = prefs.getBoolean("global_carry_over_apk", true)
         )
     }
 
@@ -70,6 +71,7 @@ class StorageManager(context: Context) {
             .putString("last_auto_run_period", settings.lastAutoRunPeriod)
             .putBoolean("app_lock_enabled", settings.appLockEnabled)
             .putBoolean("screen_privacy_enabled", settings.screenPrivacyEnabled)
+            .putBoolean("global_carry_over_apk", settings.globalCarryOverApk)
             .apply()
     }
 
@@ -100,6 +102,7 @@ class StorageManager(context: Context) {
                         defaultBranch = obj.optString("defaultBranch", "main"),
                         enabled = obj.optBoolean("enabled", true),
                         patchMode = mode,
+                        carryOverApk = obj.optBoolean("carryOverApk", true),
                         workflowFile = obj.optString("workflowFile", ""),
                         lastKnownTag = obj.optString("lastKnownTag", ""),
                         lastPatchedAt = obj.optLong("lastPatchedAt", 0L)
@@ -121,6 +124,7 @@ class StorageManager(context: Context) {
                 put("defaultBranch", repo.defaultBranch)
                 put("enabled", repo.enabled)
                 put("patchMode", repo.patchMode.name)
+                put("carryOverApk", repo.carryOverApk)
                 put("workflowFile", repo.workflowFile)
                 put("lastKnownTag", repo.lastKnownTag)
                 put("lastPatchedAt", repo.lastPatchedAt)

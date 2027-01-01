@@ -48,7 +48,7 @@ data class MainUiState(
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val storage = StorageManager(application)
-    private val api = GitHubApiClient()
+    private val api = GitHubApiClient(application.cacheDir)
 
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -181,6 +181,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun toggleGlobalCarryOverApk(enabled: Boolean) {
+        val updated = _uiState.value.settings.copy(globalCarryOverApk = enabled)
+        storage.saveSettings(updated)
+        _uiState.update {
+            it.copy(
+                settings = updated,
+                snackbarMessage = if (enabled) {
+                    "Automatic APK carry-over enabled for all apps"
+                } else {
+                    "Automatic APK carry-over paused"
+                }
+            )
+        }
+    }
+
     fun updatePatchStyle(style: PatchStyle) {
         val updated = _uiState.value.settings.copy(patchStyle = style)
         storage.saveSettings(updated)
@@ -285,7 +300,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         displayName = item.repoName.replace("-", " ").replace("_", " "),
                         defaultBranch = item.defaultBranch,
                         enabled = true,
-                        patchMode = PatchMode.SAFE_LOG_AND_RELEASE
+                        patchMode = PatchMode.SAFE_LOG_AND_RELEASE,
+                        carryOverApk = true
                     )
                 )
                 added++
@@ -317,7 +333,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 owner = o,
                 repoName = r,
                 displayName = displayName.trim().ifBlank { r },
-                defaultBranch = branch.trim().ifBlank { "main" }
+                defaultBranch = branch.trim().ifBlank { "main" },
+                carryOverApk = true
             )
         )
         storage.saveRepos(current)
@@ -390,8 +407,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     state.copy(
                         liveProgress = state.liveProgress.map { p ->
                             if (p.repoId == repo.id) {
+                                val doneLabel = if (log.success) {
+                                    if (log.summary.contains("APK attached")) {
+                                        "Published → ${log.tagCreated} (+APK)"
+                                    } else {
+                                        "Published → ${log.tagCreated}"
+                                    }
+                                } else log.summary
                                 p.copy(
-                                    statusText = if (log.success) "Published → ${log.tagCreated}" else log.summary,
+                                    statusText = doneLabel,
                                     isDone = true,
                                     isSuccess = log.success
                                 )
