@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   unzip-build-release:
     runs-on: ubuntu-latest
@@ -33,8 +37,6 @@ jobs:
               git commit -m "chore: update PatchPilot source"
               git push
             fi
-          else
-            echo "No ZIP file to extract — building existing source."
           fi
 
       - name: Read App Version
@@ -65,7 +67,6 @@ jobs:
             printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > app/release.jks
             echo "HAS_KEYSTORE=true" >> "$GITHUB_ENV"
           else
-            echo "Signing secrets incomplete — falling back to Debug APK."
             echo "HAS_KEYSTORE=false" >> "$GITHUB_ENV"
           fi
 
@@ -92,12 +93,17 @@ jobs:
             cp app/build/outputs/apk/debug/app-debug.apk "release-assets/PatchPilot-v${APP_VERSION}-debug.apk"
           fi
 
-      - name: Publish APK Directly to GitHub Releases
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: v${{ env.APP_VERSION }}
-          target_commitish: ${{ github.ref_name }}
-          name: PatchPilot v${{ env.APP_VERSION }}
-          generate_release_notes: true
-          fail_on_unmatched_files: true
-          files: release-assets/*.apk
+      - name: Attach APK to Release (Preserving PatchPilot Notes)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          TAG="v${APP_VERSION}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/*.apk --clobber
+          else
+            gh release create "$TAG" release-assets/*.apk \
+              --target "${GITHUB_REF_NAME}" \
+              --title "PatchPilot ${TAG}" \
+              --generate-notes
+          fi
