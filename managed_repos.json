@@ -1,0 +1,12 @@
+{
+  "note": "Optional: List your repos here if you want GitHub Actions itself to auto-patch on the 1st of every month even when your phone is offline. Add a repo secret named GH_PAT with classic 'repo' scope.",
+  "repos": [
+    {
+      "owner": "YOUR_GITHUB_USERNAME",
+      "repo": "example-app-1",
+      "displayName": "Example App 1",
+      "branch": "main",
+      "enabled": false
+    }
+  ]
+}
