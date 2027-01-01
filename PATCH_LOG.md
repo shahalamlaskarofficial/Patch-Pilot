@@ -4,6 +4,25 @@ Maintained automatically by PatchPilot.
 
 ---
 
+### v2.2.2 (2027-01-01)
+
+## January 1, 2027 — Scheduled Maintenance Release
+
+| Field | Value |
+| :--- | :--- |
+| **Security Patch Level** | `2027-01-01` |
+| **Advisory Reference** | `PP-20270101` |
+| **Classification** | Scheduled Maintenance Release |
+
+### Summary of Improvements
+- Maintained artifact reproducibility and release tag continuity.
+- Confirmed zero breaking interface or storage schema changes in this cycle.
+- Hardened network retry logic against malformed payloads and transient drops.
+
+> Zero breaking changes. Full data and configuration compatibility preserved.
+
+---
+
 ### v2.2.1 (2027-01-01)
 
 ## January 1, 2027 — Performance & Runtime Update
