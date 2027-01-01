@@ -1,5 +1,7 @@
 package com.patchpilot.app.data
 
+import androidx.compose.runtime.Immutable
+
 enum class PatchMode(val label: String, val shortDesc: String) {
     SAFE_LOG_AND_RELEASE(
         label = "Patch Log + Release",
@@ -22,6 +24,7 @@ enum class PatchStyle(val label: String) {
     CUSTOM("Custom Notes")
 }
 
+@Immutable
 data class ManagedRepo(
     val id: String,
     val owner: String,
@@ -37,6 +40,7 @@ data class ManagedRepo(
     val fullName: String get() = "$owner/$repoName"
 }
 
+@Immutable
 data class RemoteRepoItem(
     val owner: String,
     val repoName: String,
@@ -47,6 +51,7 @@ data class RemoteRepoItem(
     val fullName: String get() = "$owner/$repoName"
 }
 
+@Immutable
 data class PatchLogEntry(
     val id: String,
     val repoFullName: String,
@@ -58,6 +63,7 @@ data class PatchLogEntry(
     val timestamp: Long
 )
 
+@Immutable
 data class AppSettings(
     val githubToken: String = "",
     val githubUsername: String = "",
@@ -68,6 +74,7 @@ data class AppSettings(
     val lastAutoRunMonth: String = ""
 )
 
+@Immutable
 data class LiveRepoProgress(
     val repoId: String,
     val displayName: String,

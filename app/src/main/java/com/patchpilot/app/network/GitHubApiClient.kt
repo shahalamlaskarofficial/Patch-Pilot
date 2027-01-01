@@ -34,7 +34,7 @@ class GitHubApiClient {
             .header("Accept", "application/vnd.github+json")
             .header("Authorization", "Bearer $token")
             .header("X-GitHub-Api-Version", "2022-11-28")
-            .header("User-Agent", "PatchPilot-Android/1.0")
+            .header("User-Agent", "PatchPilot-Android/1.1")
     }
 
     suspend fun verifyToken(token: String): Result<String> = withContext(Dispatchers.IO) {
@@ -91,7 +91,6 @@ class GitHubApiClient {
     }
 
     private fun fetchLatestTag(token: String, owner: String, repo: String): String? {
-        // 1. Check latest release
         val relReq = Request.Builder()
             .url("$baseUrl/repos/$owner/$repo/releases/latest")
             .withGitHubHeaders(token)
@@ -106,7 +105,6 @@ class GitHubApiClient {
             }
         }
 
-        // 2. Fallback to latest tag
         val tagReq = Request.Builder()
             .url("$baseUrl/repos/$owner/$repo/tags?per_page=1")
             .withGitHubHeaders(token)

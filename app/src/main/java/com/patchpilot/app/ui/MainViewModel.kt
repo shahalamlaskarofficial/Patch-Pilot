@@ -1,6 +1,7 @@
 package com.patchpilot.app.ui
 
 import android.app.Application
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.patchpilot.app.data.AppSettings
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.random.Random
 
+@Immutable
 data class MainUiState(
     val settings: AppSettings = AppSettings(),
     val repos: List<ManagedRepo> = emptyList(),

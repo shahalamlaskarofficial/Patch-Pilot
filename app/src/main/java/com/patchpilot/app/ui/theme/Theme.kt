@@ -6,11 +6,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
 val ObsidianBg = Color(0xFF050507)
-val ObsidianSurface = Color(0xFF0E1015)
-val ObsidianSurfaceElevated = Color(0xFF161922)
-val ObsidianBorder = Color(0xFF232734)
+val ObsidianSurface = Color(0xFF0D0F14)
+val ObsidianSurfaceElevated = Color(0xFF151821)
+val ObsidianBorder = Color(0xFF222633)
+val ObsidianBorderSubtle = Color(0xFF191C26)
 val CrispWhite = Color(0xFFFFFFFF)
-val SoftGrey = Color(0xFF9CA3AF)
+val SoftGrey = Color(0xFFA1A7B3)
 val MutedGrey = Color(0xFF6B7280)
 val AccentGreen = Color(0xFF22C55E)
 val AccentAmber = Color(0xFFF59E0B)

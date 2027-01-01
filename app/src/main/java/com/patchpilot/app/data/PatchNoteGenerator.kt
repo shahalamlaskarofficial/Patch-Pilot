@@ -111,7 +111,6 @@ object PatchNoteGenerator {
             return "v${sdf.format(Date())}.1"
         }
 
-        // Match semantic version like v1.2.3 or 1.2.3
         val semver3 = Regex("^(v?)(\\d+)\\.(\\d+)\\.(\\d+)(.*)$").find(clean)
         if (semver3 != null) {
             val prefix = semver3.groupValues[1].ifEmpty { "v" }
@@ -121,7 +120,6 @@ object PatchNoteGenerator {
             return "$prefix$major.$minor.$patch"
         }
 
-        // Match 2-part version like v1.2 or 2.0
         val semver2 = Regex("^(v?)(\\d+)\\.(\\d+)$").find(clean)
         if (semver2 != null) {
             val prefix = semver2.groupValues[1].ifEmpty { "v" }
@@ -130,7 +128,6 @@ object PatchNoteGenerator {
             return "$prefix$major.$minor.1"
         }
 
-        // Fallback: append patch month/day suffix
         val stamp = SimpleDateFormat("yyMMdd", Locale.US).format(Date())
         val base = clean.removePrefix("v").substringBefore("-patch")
         return "v$base-patch.$stamp"
@@ -161,7 +158,6 @@ object PatchNoteGenerator {
         var updated = gradleContent
         var changed = false
 
-        // Match versionCode = 12 or versionCode 12
         val codeRegex = Regex("(versionCode\\s*=?\\s*)(\\d+)")
         val codeMatch = codeRegex.find(updated)
         if (codeMatch != null) {
@@ -175,7 +171,6 @@ object PatchNoteGenerator {
             }
         }
 
-        // Match versionName = "1.2.3" or versionName "1.2.3"
         val nameRegex = Regex("(versionName\\s*=?\\s*\")([^\"]+)(\")")
         val nameMatch = nameRegex.find(updated)
         if (nameMatch != null) {

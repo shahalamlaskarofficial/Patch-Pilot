@@ -27,7 +27,7 @@ def gh_request(method, path, data=None):
     req.add_header("Accept", "application/vnd.github+json")
     req.add_header("Authorization", f"Bearer {TOKEN}")
     req.add_header("X-GitHub-Api-Version", "2022-11-28")
-    req.add_header("User-Agent", "PatchPilot-Cloud/1.0")
+    req.add_header("User-Agent", "PatchPilot-Cloud/1.1")
     if body is not None:
         req.add_header("Content-Type", "application/json")
     try:
